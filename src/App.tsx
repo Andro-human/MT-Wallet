@@ -21,6 +21,7 @@ import SyncRunDetailPage from "./pages/SyncRunDetailPage";
 import BankAccountsPage from "./pages/BankAccountsPage";
 import CategoriesPage from "./pages/CategoriesPage";
 import BudgetsPage from "./pages/BudgetsPage";
+import InvestmentsPage from "./pages/InvestmentsPage";
 import GroupsPage from "./pages/GroupsPage";
 import MerchantRulesPage from "./pages/MerchantRulesPage";
 import SubscriptionsPage from "./pages/SubscriptionsPage";
@@ -208,6 +209,12 @@ const App = () => (
             <Route path="/settings/budgets" element={
               <ProtectedRoute>
                 <BudgetsPage />
+              </ProtectedRoute>
+            } />
+
+            <Route path="/investments" element={
+              <ProtectedRoute>
+                <InvestmentsPage />
               </ProtectedRoute>
             } />
 
