@@ -7,7 +7,7 @@ import { useTransaction, useUpdateTransaction } from '@/hooks/useTransactions';
 import { useAutoLinkSubscription } from '@/hooks/useSubscriptions';
 import { useTransactionGroups } from '@/hooks/useTransactionGroups';
 import { useCategories } from '@/hooks/useCategories';
-import { useRefundLinksForOriginal } from '@/hooks/useRefundLinks';
+import { useRefundAllocations, useRefundLinksForOriginal } from '@/hooks/useRefundLinks';
 import { netAmount as computeNetAmount } from '@/lib/transactionMath';
 import { useDuplicateTransactions, useCreateDuplicateLink } from '@/hooks/useDuplicateLinks';
 import { useEnrichmentFor, useUpdateEnrichment } from '@/hooks/useTxnEnrichment';
@@ -51,6 +51,7 @@ export default function TransactionDetailPage() {
   const { data: groups = [] } = useTransactionGroups();
   const { data: categories = [] } = useCategories();
   const { data: linkedRefunds = [] } = useRefundLinksForOriginal(id!);
+  const { data: refundAllocations = {} } = useRefundAllocations();
   const { data: linkedDuplicates = [] } = useDuplicateTransactions(id!);
   const potentialDuplicates = usePotentialDuplicates(transaction);
   const createDuplicateLink = useCreateDuplicateLink();
@@ -107,6 +108,8 @@ export default function TransactionDetailPage() {
   const netAmount = transaction
     ? computeNetAmount(transaction as any, { [transaction.id]: totalRefunded })
     : 0;
+  const usedAsRefund = transaction?.direction === 'credit' ? refundAllocations[transaction.id] ?? 0 : 0;
+  const creditRemaining = transaction ? Math.max(Number(transaction.amount) - usedAsRefund, 0) : 0;
 
   // Get combined bank account display (technical format for value matching)
   const bankAccountTechnical = useMemo(() => {
@@ -660,6 +663,26 @@ export default function TransactionDetailPage() {
                   netAmount === 0 ? "text-muted-foreground line-through" : "text-foreground"
                 )}>
                   {netAmount === 0 ? '₹0' : `₹${formatINR(netAmount).replace('₹', '')}`}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {usedAsRefund > 0 && (
+            <div className="mt-4 p-3 rounded-xl bg-success/10 border border-success/20">
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-muted-foreground">Used as refund</span>
+                <span className="font-medium text-gold amount">
+                  ₹{formatINR(usedAsRefund).replace('₹', '')}
+                </span>
+              </div>
+              <div className="flex items-center justify-between mt-1">
+                <span className="text-sm font-medium">Remaining</span>
+                <span className={cn(
+                  "font-bold amount",
+                  creditRemaining === 0 ? "text-muted-foreground line-through" : "text-foreground"
+                )}>
+                  {creditRemaining === 0 ? '₹0' : `₹${formatINR(creditRemaining).replace('₹', '')}`}
                 </span>
               </div>
             </div>

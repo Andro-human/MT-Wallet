@@ -29,6 +29,7 @@ import { useFinanceContext } from '@/hooks/useFinanceData';
 import { usePotentialDuplicatesList } from '@/hooks/usePotentialDuplicates';
 import { useCombineMaps, useCreateCombine, useUncombine } from '@/hooks/useCombinedTransactions';
 import { CombinedTransactionCard } from '@/components/transactions/CombinedTransactionCard';
+import { makeNetAmountFor } from '@/lib/dayLedger';
 import { TransactionWithCategory } from '@/types/database';
 import {
   netAmount as computeNetAmount,
@@ -249,6 +250,10 @@ export default function TransactionsPage() {
 
   const { refundTotals, refundAllocations, duplicateExcludeIds, isReady: financeReady } = useFinanceContext();
   const isRefundReady = financeReady;
+  const netAmountFor = useMemo(
+    () => makeNetAmountFor(financeReady, refundTotals, refundAllocations),
+    [financeReady, refundTotals, refundAllocations],
+  );
 
   // '1' = hidden (default). Presentation only; Insights/Home already exclude these.
   const [hideDuplicates, setHideDuplicates] = useParamState('hideDup', '1');
@@ -1288,6 +1293,7 @@ export default function TransactionsPage() {
                           key={unit.combineId}
                           members={unit.members}
                           index={i}
+                          netAmountFor={netAmountFor}
                           onUngroup={() => {
                             uncombine.mutate(
                               { combineId: unit.combineId },
@@ -1302,14 +1308,7 @@ export default function TransactionsPage() {
                       );
                     }
                     const txn = unit.txn;
-                    let net: number | undefined;
-                    if (isRefundReady) {
-                      if (txn.direction === 'credit' && refundAllocations[txn.id]) {
-                        net = creditNet(txn as any, refundAllocations);
-                      } else if (refundTotals[txn.id]) {
-                        net = computeNetAmount(txn as any, refundTotals);
-                      }
-                    }
+                    const net = netAmountFor(txn);
                     const bankDisplay = lookupBankDisplay(bankDisplayMap, txn.bank_name, txn.account_last4);
                     const isSelected = selectedIds.has(txn.id);
 
