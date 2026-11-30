@@ -423,7 +423,7 @@ describe('observed units', () => {
         { assetId: 'fund-a', accountRef: 'folio-2', asOf: '2025-11-30', units: '25.5' },
         { assetId: 'fund-a', accountRef: 'folio-3', asOf: '2025-11-30', units: null },
       ]),
-    ).toEqual({ units: 125.5, asOf: '2025-11-30' });
+    ).toEqual({ units: 125.5, asOf: '2025-11-30', lagDays: 0 });
     expect(latestObservedUnits([])).toBeNull();
   });
 
@@ -481,5 +481,127 @@ describe('portfolio', () => {
     expect(empty.holdings).toEqual([]);
     expect(empty.totals.value).toBe(0);
     expect(empty.totals.xirr).toBeNull();
+  });
+});
+
+describe('charges', () => {
+  it('keeps a commission out of invested and gain but pays it in the XIRR', () => {
+    const h = computeHolding(
+      'fund-a',
+      [buy('2025-01-01', 10, 1000), txn({ date: '2025-01-01', type: 'fee', amount: 10 })],
+      price('2026-01-01', 110),
+    );
+    expect(h.invested).toBe(1000);
+    expect(h.unrealisedGain).toBe(100);
+    expect(h.charges).toBe(10);
+    expect(h.flows).toEqual([
+      { date: '2025-01-01', amount: -1000 },
+      { date: '2025-01-01', amount: -10 },
+    ]);
+  });
+
+  it('counts a charge on a sell-only day', () => {
+    const h = computeHolding('fund-a', [
+      buy('2025-01-01', 10, 1000),
+      sell('2025-06-01', 10, 1200),
+      txn({ date: '2025-06-01', type: 'fee', amount: 15.5 }),
+    ], null);
+    expect(h.realisedGain).toBe(200);
+    expect(h.charges).toBe(15.5);
+    expect(h.flows.map((f) => f.amount)).toEqual([-1000, 1200, -15.5]);
+  });
+
+  it('pays stamp duty that has no purchase that day to carry it', () => {
+    const h = computeHolding('fund-a', [buy('2025-01-01', 10, 1000), duty('2025-01-02', 0.5)], null);
+    expect(h.charges).toBe(0.5);
+    expect(h.flows.map((f) => f.amount)).toEqual([-1000, -0.5]);
+  });
+
+  it('still attaches same-day stamp duty to its purchase', () => {
+    const h = computeHolding('fund-a', [buy('2025-01-01', 10, 999.95), duty('2025-01-01', 0.05)], null);
+    expect(h.charges).toBe(0.05);
+    expect(h.flows).toEqual([{ date: '2025-01-01', amount: -1000 }]);
+  });
+});
+
+describe('dollar holdings', () => {
+  const usd = (over: Partial<LedgerTxn>) => ({ currency: 'USD', assetId: 'nvda', accountRef: 'broker', ...over });
+  const usdPrice = (inrPerUnit: number | null): LatestPrice => ({
+    assetId: 'nvda',
+    date: '2026-01-01',
+    price: 110,
+    currency: 'USD',
+    inrPerUnit,
+    rateDate: '2025-12-31',
+  });
+  const ledger = [
+    buy('2025-01-01', 2, 200, usd({ amountInr: 18000 })),
+    txn({ date: '2025-01-01', type: 'fee', ...usd({ amount: 1, amountInr: 90 }) }),
+  ];
+
+  it('values in rupees at the latest rate and keeps cost at the trade-date rate', () => {
+    const h = computeHolding('nvda', ledger, usdPrice(92));
+    expect(h.invested).toBe(18000);
+    expect(h.value).toBe(20240);
+    expect(h.unrealisedGain).toBe(2240);
+    expect(h.charges).toBe(90);
+    expect(h.fxRate).toBe(92);
+    expect(h.fxRateDate).toBe('2025-12-31');
+  });
+
+  it('also reports dollar figures', () => {
+    const h = computeHolding('nvda', ledger, usdPrice(92));
+    expect(h.native).toEqual({ currency: 'USD', invested: 200, value: 220, unrealisedGain: 20 });
+  });
+
+  it('runs XIRR on rupee flows', () => {
+    const h = computeHolding('nvda', ledger, usdPrice(92));
+    expect(h.flows.map((f) => f.amount)).toEqual([-18000, -90]);
+  });
+
+  it('has no rupee value without an exchange rate, and is counted as unpriced', () => {
+    const h = computeHolding('nvda', ledger, usdPrice(null));
+    expect(h.value).toBeNull();
+    expect(h.native?.value).toBe(220);
+    const p = computePortfolio({ transactions: ledger, prices: [usdPrice(null)] });
+    expect(p.totals.value).toBe(0);
+    expect(p.totals.unpricedCount).toBe(1);
+    expect(p.totals.xirr).toBeNull();
+  });
+
+  it('adds to rupee holdings in rupees', () => {
+    const p = computePortfolio({
+      transactions: [...ledger, buy('2025-01-01', 100, 5000)],
+      prices: [usdPrice(92), price('2026-01-01', 60)],
+    });
+    expect(p.totals.value).toBe(26240);
+    expect(p.totals.invested).toBe(23000);
+  });
+
+  it('leaves rupee holdings without dollar figures', () => {
+    const h = computeHolding('fund-a', [buy('2025-01-01', 100, 5000)], price('2026-01-01', 60));
+    expect(h.native).toBeNull();
+    expect(h.fxRate).toBeNull();
+  });
+});
+
+describe('observed units with a lagging source', () => {
+  const obs = (units: number, asOf: string, lagDays?: number) => [
+    { assetId: 'fund-a', accountRef: 'folio-1', asOf, units, lagDays },
+  ];
+  const ledger = [buy('2026-11-01', 10, 1000), buy('2026-11-30', 2, 200)];
+
+  it('ignores trades after the statement date', () => {
+    expect(computeHolding('fund-a', ledger, null, obs(10, '2026-11-29')).unitsMismatch).toBe(false);
+  });
+
+  it('accepts a statement that has not caught up with trades inside its lag', () => {
+    expect(computeHolding('fund-a', ledger, null, obs(10, '2026-12-01', 3)).unitsMismatch).toBe(false);
+    expect(computeHolding('fund-a', ledger, null, obs(12, '2026-12-01', 3)).unitsMismatch).toBe(false);
+  });
+
+  it('still flags a statement that disagrees on every day it could reflect', () => {
+    expect(computeHolding('fund-a', ledger, null, obs(10, '2026-12-01')).unitsMismatch).toBe(true);
+    expect(computeHolding('fund-a', ledger, null, obs(11, '2026-12-01', 3)).unitsMismatch).toBe(true);
   });
 });

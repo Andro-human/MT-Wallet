@@ -26,6 +26,8 @@ export interface AssetRow {
   identity_key: string;
   isin: string | null;
   amfi_code: string | null;
+  ticker: string | null;
+  exchange: string | null;
   currency: string;
 }
 
@@ -41,6 +43,9 @@ export interface AssetTransactionRow {
   price: number | null;
   amount: number | null;
   currency: string;
+  fx_rate: number | null;
+  fx_rate_date: string | null;
+  amount_inr: number | null;
   source_kind: string;
   created_at: string;
 }
@@ -72,12 +77,31 @@ export interface StatementImportRow {
   created_at: string;
 }
 
+interface FxRateRow {
+  currency: string;
+  rate_date: string;
+  inr_per_unit: number;
+}
+
 interface InvestmentData {
   assets: AssetRow[];
   transactions: AssetTransactionRow[];
   observations: ObservationRow[];
   prices: LatestPriceRow[];
-  latestImport: StatementImportRow | null;
+  fxRates: FxRateRow[];
+  imports: StatementImportRow[];
+}
+
+/** The latest rate published on or before `date`, else the oldest one held. */
+function rateFor(rates: FxRateRow[], currency: string, date: string): FxRateRow | null {
+  let best: FxRateRow | null = null;
+  let oldest: FxRateRow | null = null;
+  for (const r of rates) {
+    if (r.currency !== currency) continue;
+    if (!oldest || r.rate_date < oldest.rate_date) oldest = r;
+    if (r.rate_date <= date && (!best || r.rate_date > best.rate_date)) best = r;
+  }
+  return best ?? oldest;
 }
 
 // Client selects stop silently at 1000 rows, so every unbounded read pages.
@@ -101,16 +125,33 @@ export interface FundHolding extends Holding {
   ledger: AssetTransactionRow[];
 }
 
-export interface InvestmentsView {
+export type AssetClassKey = 'mutual_fund' | 'in_stock' | 'us_stock';
+
+export interface AssetClassView {
+  key: AssetClassKey;
+  label: string;
   holdings: FundHolding[];
-  totals: PortfolioTotals;
-  /** period_end of the most recent statement import. */
+  /** Rupees, priced holdings only. */
+  value: number;
+  /** Latest period end among imports that feed this class. */
   holdingsAsOf: string | null;
-  /** Newest and oldest price date among funds still held. */
+  /** Newest and oldest price date among holdings still held. */
   pricesAsOf: string | null;
   oldestPriceDate: string | null;
+}
+
+export interface InvestmentsView {
+  holdings: FundHolding[];
+  classes: AssetClassView[];
+  totals: PortfolioTotals;
   latestImport: StatementImportRow | null;
 }
+
+const CLASSES: { key: AssetClassKey; label: string; sources: string[] }[] = [
+  { key: 'mutual_fund', label: 'Mutual funds', sources: ['cas_detailed'] },
+  { key: 'in_stock', label: 'Indian stocks', sources: ['groww_orders', 'groww_holdings', 'groww_contract_note'] },
+  { key: 'us_stock', label: 'US stocks', sources: ['indmoney_trades', 'indmoney_holdings', 'indmoney_email'] },
+];
 
 export function useInvestments() {
   const { user } = useAuth();
@@ -119,13 +160,13 @@ export function useInvestments() {
     queryKey: [KEY, user?.id],
     queryFn: async (): Promise<InvestmentData> => {
       if (!user) {
-        return { assets: [], transactions: [], observations: [], prices: [], latestImport: null };
+        return { assets: [], transactions: [], observations: [], prices: [], fxRates: [], imports: [] };
       }
-      const [assets, transactions, observations, prices, imports] = await Promise.all([
+      const [assets, transactions, observations, prices, fxRates, imports] = await Promise.all([
         fetchAll<AssetRow>(() =>
           db
             .from('assets')
-            .select('id, asset_class, name, identity_key, isin, amfi_code, currency')
+            .select('id, asset_class, name, identity_key, isin, amfi_code, ticker, exchange, currency')
             .eq('user_id', user.id)
             .order('id', { ascending: true }),
         ),
@@ -133,7 +174,7 @@ export function useInvestments() {
           db
             .from('asset_transactions')
             .select(
-              'id, asset_id, account_ref, txn_date, txn_type, raw_type, description, units, price, amount, currency, source_kind, created_at',
+              'id, asset_id, account_ref, txn_date, txn_type, raw_type, description, units, price, amount, currency, fx_rate, fx_rate_date, amount_inr, source_kind, created_at',
             )
             .eq('user_id', user.id)
             .order('txn_date', { ascending: true })
@@ -154,22 +195,26 @@ export function useInvestments() {
             .select('asset_id, price_date, price, currency, source')
             .order('asset_id', { ascending: true }),
         ),
-        db
-          .from('statement_imports')
-          .select('id, source_kind, period_start, period_end, rows_added, rows_skipped, created_at')
-          .eq('user_id', user.id)
-          .order('period_end', { ascending: false })
-          .order('created_at', { ascending: false })
-          .limit(1),
+        // Only the last few weeks: a price is valued at the rate on or before its date.
+        fetchAll<FxRateRow>(() =>
+          db
+            .from('fx_rates')
+            .select('currency, rate_date, inr_per_unit')
+            .gte('rate_date', new Date(Date.now() - 45 * 86_400_000).toISOString().slice(0, 10))
+            .order('currency', { ascending: true })
+            .order('rate_date', { ascending: true }),
+        ),
+        fetchAll<StatementImportRow>(() =>
+          db
+            .from('statement_imports')
+            .select('id, source_kind, period_start, period_end, rows_added, rows_skipped, created_at')
+            .eq('user_id', user.id)
+            .order('period_end', { ascending: false })
+            .order('created_at', { ascending: false })
+            .order('id', { ascending: true }),
+        ),
       ]);
-      if (imports.error) throw imports.error;
-      return {
-        assets,
-        transactions,
-        observations,
-        prices,
-        latestImport: (imports.data?.[0] as StatementImportRow | undefined) ?? null,
-      };
+      return { assets, transactions, observations, prices, fxRates, imports };
     },
     enabled: !!user,
   });
@@ -188,15 +233,29 @@ export function useInvestments() {
       units: t.units,
       price: t.price,
       amount: t.amount,
+      currency: t.currency,
+      amountInr: t.amount_inr,
     }));
     const portfolio = computePortfolio({
       transactions: ledgerTxns,
-      prices: data.prices.map((p) => ({ assetId: p.asset_id, date: p.price_date, price: p.price })),
+      prices: data.prices.map((p) => {
+        const rate = p.currency === 'INR' ? null : rateFor(data.fxRates, p.currency, p.price_date);
+        return {
+          assetId: p.asset_id,
+          date: p.price_date,
+          price: p.price,
+          currency: p.currency,
+          inrPerUnit: rate?.inr_per_unit ?? null,
+          rateDate: rate?.rate_date ?? null,
+        };
+      }),
       observations: data.observations.map((o) => ({
         assetId: o.asset_id,
         accountRef: o.account_ref,
         asOf: o.as_of,
         units: o.units,
+        // INDmoney's holdings report trails its trades by a day or more.
+        lagDays: o.source_kind === 'indmoney_holdings' ? 3 : 0,
       })),
     });
 
@@ -223,18 +282,32 @@ export function useInvestments() {
       holdings.push({ ...h, asset, ledger: ledgerByAsset.get(h.assetId) ?? [] });
     }
 
-    const heldPriceDates = holdings
-      .filter((h) => h.units > 0 && h.priceDate)
-      .map((h) => h.priceDate as string)
-      .sort();
+    const classes: AssetClassView[] = CLASSES.map(({ key, label, sources }) => {
+      const members = holdings.filter((h) => h.asset.asset_class === key);
+      const priceDates = members
+        .filter((h) => h.units > 0 && h.priceDate)
+        .map((h) => h.priceDate as string)
+        .sort();
+      const asOf = data.imports
+        .filter((i) => sources.includes(i.source_kind))
+        .map((i) => i.period_end)
+        .sort();
+      return {
+        key,
+        label,
+        holdings: members,
+        value: members.reduce((sum, h) => sum + (h.value ?? 0), 0),
+        holdingsAsOf: asOf[asOf.length - 1] ?? null,
+        pricesAsOf: priceDates[priceDates.length - 1] ?? null,
+        oldestPriceDate: priceDates[0] ?? null,
+      };
+    }).filter((c) => c.holdings.length > 0);
 
     return {
       holdings,
+      classes,
       totals: portfolio.totals,
-      holdingsAsOf: data.latestImport?.period_end ?? null,
-      pricesAsOf: heldPriceDates[heldPriceDates.length - 1] ?? null,
-      oldestPriceDate: heldPriceDates[0] ?? null,
-      latestImport: data.latestImport,
+      latestImport: data.imports[0] ?? null,
     };
   }, [query.data]);
 
@@ -256,9 +329,12 @@ export interface ImportPreviewFund {
   name: string;
   isin: string | null;
   account_ref: string;
-  closing_units: string;
+  /** Null when the file states no holdings (trade histories). */
+  closing_units: string | null;
   derived_units: string;
-  reconciled: boolean;
+  reconciled: boolean | null;
+  /** More units sold than bought: earlier purchases are missing. */
+  short: boolean;
   new_count: number;
   existing_count: number;
 }
@@ -270,6 +346,8 @@ export interface ImportPreview {
   new_count: number;
   existing_count: number;
   refusals: ImportRefusal[];
+  /** Shown but never block the import. */
+  notes: ImportRefusal[];
 }
 
 export interface ImportCommitResult {
@@ -277,6 +355,8 @@ export interface ImportCommitResult {
   import_id: string;
   added: number;
   skipped: number;
+  /** Rows replaced by this file's more exact figures. */
+  upgraded: number;
 }
 
 export type ImportErrorCode =
@@ -285,6 +365,7 @@ export type ImportErrorCode =
   | 'unsupported'
   | 'invalid_request'
   | 'refused'
+  | 'fx_unavailable'
   | 'unauthorized'
   | 'too_large'
   | 'network'
@@ -294,7 +375,8 @@ const IMPORT_ERROR_TEXT: Record<ImportErrorCode, string> = {
   bad_password: 'That password did not open the file. Check it and try again.',
   unreadable: 'This file could not be read as a statement PDF.',
   unsupported:
-    'This is not a detailed CAMS + KFintech statement. Summary statements and other types cannot be imported yet.',
+    'This file is not one that can be imported: a detailed CAMS + KFintech statement, a Groww stock order history or holdings file, or an INDmoney trades or holdings report.',
+  fx_unavailable: 'The USD/INR rates for these trades could not be fetched. Nothing was imported; try again later.',
   invalid_request: 'The file did not reach the server intact. Choose it again and retry.',
   refused: 'The statement was read but cannot be imported.',
   unauthorized: 'The server rejected your API key. Check it in Settings.',
@@ -336,6 +418,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set([
   'unsupported',
   'invalid_request',
   'refused',
+  'fx_unavailable',
 ]);
 
 async function postStatement<T>(
