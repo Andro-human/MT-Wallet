@@ -1,5 +1,5 @@
 import { NavLink, useLocation } from 'react-router-dom';
-import { Home, Receipt, TrendingUp, Settings, Repeat, HandCoins, Wallet } from 'lucide-react';
+import { Home, Receipt, TrendingUp, Settings, Repeat, HandCoins, Wallet, Sprout } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { cn } from '@/lib/utils';
 
@@ -9,6 +9,7 @@ const navItems = [
   { to: '/settings/budgets', icon: Wallet, label: 'Budgets' },
   { to: '/subscriptions', icon: Repeat, label: 'Subs' },
   { to: '/insights', icon: TrendingUp, label: 'Insights' },
+  { to: '/investments', icon: Sprout, label: 'Invest' },
   { to: '/debt', icon: HandCoins, label: 'Debt' },
   { to: '/settings', icon: Settings, label: 'Settings' },
 ];
