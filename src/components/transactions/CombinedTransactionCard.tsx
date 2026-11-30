@@ -12,19 +12,27 @@ interface CombinedTransactionCardProps {
   members: TransactionWithCategory[];
   index?: number;
   onUngroup?: () => void;
+  /** Refund-adjusted amount for a member, or undefined when no refund link touches it. */
+  netAmountFor?: (txn: TransactionWithCategory) => number | undefined;
 }
 
 // Display-only: the member rows are the real records; aggregates count them individually.
-export function CombinedTransactionCard({ members, index = 0, onUngroup }: CombinedTransactionCardProps) {
+export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmountFor }: CombinedTransactionCardProps) {
   const [expanded, setExpanded] = useState(false);
 
+  const memberNets = useMemo(
+    () => new Map(members.map((m) => [m.id, netAmountFor?.(m)])),
+    [members, netAmountFor],
+  );
+
   const { net, isCredit, label, when, category, note } = useMemo(() => {
+    const effective = (m: TransactionWithCategory) => memberNets.get(m.id) ?? Number(m.amount);
     const debit = members
       .filter((m) => m.direction === 'debit')
-      .reduce((s, m) => s + Number(m.amount), 0);
+      .reduce((s, m) => s + effective(m), 0);
     const credit = members
       .filter((m) => m.direction === 'credit')
-      .reduce((s, m) => s + Number(m.amount), 0);
+      .reduce((s, m) => s + effective(m), 0);
     const signed = credit - debit;
 
     const counts: Record<string, number> = {};
@@ -49,7 +57,7 @@ export function CombinedTransactionCard({ members, index = 0, onUngroup }: Combi
       category: anchor?.categories,
       note,
     };
-  }, [members]);
+  }, [members, memberNets]);
 
   return (
     <motion.div
@@ -129,6 +137,8 @@ export function CombinedTransactionCard({ members, index = 0, onUngroup }: Combi
             <div className="pl-6 border-l-2 border-primary/30 ml-5">
               {members.map((m) => {
                 const memberCredit = m.direction === 'credit';
+                const memberNet = memberNets.get(m.id);
+                const refunded = memberNet !== undefined && memberNet !== Number(m.amount);
                 return (
                   <Link
                     key={m.id}
@@ -143,16 +153,23 @@ export function CombinedTransactionCard({ members, index = 0, onUngroup }: Combi
                         {m.account_last4 ? ` ••${m.account_last4}` : ''}
                       </p>
                     </div>
-                    <span
-                      className={cn(
-                        'font-mono font-medium text-sm',
-                        memberCredit ? 'text-gold' : 'text-foreground'
+                    <div className="text-right">
+                      <span
+                        className={cn(
+                          'font-mono font-medium text-sm',
+                          memberCredit ? 'text-gold' : 'text-foreground'
+                        )}
+                      >
+                        {memberCredit ? '+' : ''}
+                        <span className="text-muted-foreground mr-0.5">₹</span>
+                        {formatINR(memberNet ?? Number(m.amount)).replace('₹', '')}
+                      </span>
+                      {refunded && (
+                        <p className="text-[10px] text-muted-foreground line-through font-mono">
+                          ₹{formatINR(Number(m.amount)).replace('₹', '')}
+                        </p>
                       )}
-                    >
-                      {memberCredit ? '+' : ''}
-                      <span className="text-muted-foreground mr-0.5">₹</span>
-                      {formatINR(Number(m.amount)).replace('₹', '')}
-                    </span>
+                    </div>
                   </Link>
                 );
               })}
