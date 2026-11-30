@@ -26,6 +26,9 @@ const units = (n: number) =>
 const navPrice = (n: number) =>
   n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+const dollars = (n: number) =>
+  `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const signedDollars = (n: number) => `${n > 0 ? '+' : n < 0 ? '-' : ''}${dollars(Math.abs(n))}`;
 
 const TYPE_LABEL: Record<string, string> = {
   buy: 'buy',
@@ -98,10 +101,14 @@ function Ledger({ rows }: { rows: AssetTransactionRow[] }) {
             {t.units !== null ? units(t.units) : ''}
           </span>
           <span className="hidden sm:block amount text-right text-muted-foreground">
-            {t.price !== null ? navPrice(t.price) : ''}
+            {t.price !== null ? (t.currency === 'USD' ? `$${navPrice(t.price)}` : navPrice(t.price)) : ''}
           </span>
           <span className="amount text-right">
-            {t.amount !== null ? formatINR(t.amount, true) : ''}
+            {t.amount === null
+              ? ''
+              : t.currency === 'USD'
+                ? `${dollars(t.amount)}${t.amount_inr !== null ? ` · ${formatINR(t.amount_inr, true)}` : ''}`
+                : formatINR(t.amount, true)}
           </span>
           {t.units !== null && (
             <span className="sm:hidden col-span-3 amount text-2xs text-muted-foreground">
@@ -141,7 +148,15 @@ function FundRow({
   const barWidth = maxValue > 0 && h.value ? (h.value / maxValue) * 100 : 0;
   const gainPct =
     h.unrealisedGain !== null && h.invested ? h.unrealisedGain / h.invested : null;
-  const avgNav = held && h.invested !== null ? h.invested / h.units : null;
+  const isStock = h.asset.asset_class !== 'mutual_fund';
+  const native = h.native;
+  const avgCost =
+    held && native?.invested != null
+      ? native.invested / h.units
+      : held && h.invested !== null
+        ? h.invested / h.units
+        : null;
+  const priceText = (n: number) => (native ? `$${navPrice(n)}` : navPrice(n));
 
   return (
     <motion.div
@@ -169,14 +184,24 @@ function FundRow({
         </div>
 
         <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
-          <span className="amount">{held ? `${units(h.units)} units` : 'fully redeemed'}</span>
+          <span className="amount">
+            {held
+              ? `${units(h.units)} ${isStock ? 'shares' : 'units'}`
+              : isStock
+                ? 'all sold'
+                : 'fully redeemed'}
+          </span>
           {h.invested !== null && held && (
             <span className="amount">invested {rupee(h.invested)}</span>
           )}
-          {avgNav !== null && <span className="amount">avg NAV {navPrice(avgNav)}</span>}
+          {avgCost !== null && (
+            <span className="amount">
+              {isStock ? 'avg price' : 'avg NAV'} {priceText(avgCost)}
+            </span>
+          )}
           {h.price !== null && held && (
             <span className="amount">
-              NAV {navPrice(h.price)}
+              {isStock ? 'price' : 'NAV'} {priceText(h.price)}
               {h.priceDate ? ` (${day(h.priceDate)})` : ''}
             </span>
           )}
@@ -195,7 +220,34 @@ function FundRow({
             </span>
           ) : null}
           {h.xirr !== null && <span className="amount">XIRR {xirrPercent(h.xirr)}</span>}
+          {isStock && h.charges > 0 && (
+            <span className="amount">charges {formatINR(h.charges, true)}</span>
+          )}
         </div>
+
+        {native && held && (
+          <div className="mt-0.5 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
+            {native.value !== null && <span className="amount">{dollars(native.value)}</span>}
+            {native.invested !== null && (
+              <span className="amount">invested {dollars(native.invested)}</span>
+            )}
+            {native.unrealisedGain !== null && (
+              <span className="amount">
+                gain{' '}
+                <span className={gainTone(native.unrealisedGain)}>
+                  {signedDollars(native.unrealisedGain)}
+                </span>
+              </span>
+            )}
+            {h.fxRate !== null && (
+              <span className="amount">
+                valued at ₹{h.fxRate.toFixed(2)}/$
+                {h.fxRateDate ? ` (${day(h.fxRateDate)})` : ''}
+              </span>
+            )}
+            <span>cost at each trade day's reference rate</span>
+          </div>
+        )}
 
         <div className="mt-2 h-1.5 w-full rounded-full bg-muted/20 overflow-hidden">
           <motion.div
@@ -251,8 +303,6 @@ export default function InvestmentsPage() {
   const [showRedeemed, setShowRedeemed] = useState(false);
 
   const holdings = view?.holdings ?? [];
-  const heldFunds = holdings.filter((h) => h.units > 0);
-  const redeemedFunds = holdings.filter((h) => h.units <= 0);
   const totals = view?.totals;
   const isEmpty = !isLoading && !isError && holdings.length === 0;
   const maxValue = holdings.reduce((m, h) => Math.max(m, h.value ?? 0), 0);
@@ -273,7 +323,7 @@ export default function InvestmentsPage() {
               Investments
             </h1>
             <p className="text-xs font-mono text-muted-foreground mt-2 uppercase tracking-widest">
-              Mutual funds
+              Funds and stocks
             </p>
           </div>
           {!isEmpty && !isError && (
@@ -354,22 +404,6 @@ export default function InvestmentsPage() {
 
             {!isLoading && view && totals && (
               <div className="mb-8 space-y-1 text-2xs text-muted-foreground">
-                <p>
-                  Holdings as of{' '}
-                  <span className="amount text-foreground">
-                    {view.holdingsAsOf ? day(view.holdingsAsOf) : 'unknown'}
-                  </span>
-                  {' · '}prices as of{' '}
-                  <span className="amount text-foreground">
-                    {view.pricesAsOf ? day(view.pricesAsOf) : 'not fetched yet'}
-                  </span>
-                  {view.oldestPriceDate && view.oldestPriceDate !== view.pricesAsOf && (
-                    <>
-                      {' '}
-                      (oldest <span className="amount">{day(view.oldestPriceDate)}</span>)
-                    </>
-                  )}
-                </p>
                 {totals.realisedGain !== 0 && (
                   <p>
                     Realised so far{' '}
@@ -403,28 +437,58 @@ export default function InvestmentsPage() {
                 ))}
               </div>
             ) : (
-              <div>
-                <p className="text-2xs font-mono uppercase tracking-widest text-muted-foreground mb-1">
-                  {plural(heldFunds.length, 'fund')} by value
-                </p>
-                {[...heldFunds, ...(showRedeemed ? redeemedFunds : [])].map((h, i) => (
-                  <FundRow
-                    key={h.assetId}
-                    holding={h}
-                    index={i}
-                    maxValue={maxValue}
-                    expanded={expanded === h.assetId}
-                    onToggle={() => setExpanded(expanded === h.assetId ? null : h.assetId)}
-                  />
-                ))}
-                {redeemedFunds.length > 0 && (
-                  <button
-                    onClick={() => setShowRedeemed((v) => !v)}
-                    className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary/70 hover:text-primary transition-colors"
-                  >
-                    {showRedeemed ? 'Hide' : 'Show'} {plural(redeemedFunds.length, 'fully redeemed fund')}
-                  </button>
-                )}
+              <div className="space-y-10">
+                {(view?.classes ?? []).map((c) => {
+                  const held = c.holdings.filter((h) => h.units > 0);
+                  const closed = c.holdings.filter((h) => h.units <= 0);
+                  const stock = c.key !== 'mutual_fund';
+                  return (
+                    <section key={c.key}>
+                      <div className="flex items-baseline justify-between gap-3 border-b border-border/60 pb-1.5">
+                        <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground">
+                          {c.label} · {plural(held.length, stock ? 'holding' : 'fund')}
+                        </h2>
+                        <span className="amount text-sm">{rupee(c.value)}</span>
+                      </div>
+                      <p className="mt-1 text-2xs text-muted-foreground">
+                        Holdings as of{' '}
+                        <span className="amount text-foreground">
+                          {c.holdingsAsOf ? day(c.holdingsAsOf) : 'unknown'}
+                        </span>
+                        {' · '}prices as of{' '}
+                        <span className="amount text-foreground">
+                          {c.pricesAsOf ? day(c.pricesAsOf) : 'not fetched yet'}
+                        </span>
+                        {c.oldestPriceDate && c.oldestPriceDate !== c.pricesAsOf && (
+                          <>
+                            {' '}
+                            (oldest <span className="amount">{day(c.oldestPriceDate)}</span>)
+                          </>
+                        )}
+                        {stock && ' · gains are before charges'}
+                      </p>
+                      {[...held, ...(showRedeemed ? closed : [])].map((h, i) => (
+                        <FundRow
+                          key={h.assetId}
+                          holding={h}
+                          index={i}
+                          maxValue={maxValue}
+                          expanded={expanded === h.assetId}
+                          onToggle={() => setExpanded(expanded === h.assetId ? null : h.assetId)}
+                        />
+                      ))}
+                      {closed.length > 0 && (
+                        <button
+                          onClick={() => setShowRedeemed((v) => !v)}
+                          className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary/70 hover:text-primary transition-colors"
+                        >
+                          {showRedeemed ? 'Hide' : 'Show'}{' '}
+                          {plural(closed.length, stock ? 'sold holding' : 'fully redeemed fund')}
+                        </button>
+                      )}
+                    </section>
+                  );
+                })}
               </div>
             )}
           </>

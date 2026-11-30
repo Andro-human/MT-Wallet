@@ -28,6 +28,21 @@ interface Props {
 }
 
 const day = (d: string) => format(new Date(`${d}T12:00:00`), 'd MMM yyyy');
+
+const KIND_LABEL: Record<string, string> = {
+  cas_detailed: 'Detailed mutual fund statement',
+  groww_orders: 'Groww stock order history',
+  groww_holdings: 'Groww stock holdings',
+  indmoney_trades: 'INDmoney US trades',
+  indmoney_holdings: 'INDmoney US holdings',
+};
+
+const describeStatement = (s: ImportPreview['statement']) => {
+  const label = KIND_LABEL[s.kind] ?? 'Statement';
+  return s.period_start === s.period_end
+    ? `${label} as of ${day(s.period_end)}.`
+    : `${label}, ${day(s.period_start)} to ${day(s.period_end)}.`;
+};
 const rows = (n: number) => `${n} row${n === 1 ? '' : 's'}`;
 const labelClass = 'text-2xs font-mono uppercase tracking-wider text-muted-foreground';
 
@@ -96,9 +111,17 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
     try {
       const result = await commitImport.mutateAsync({ file, password });
       toast({
-        title: result.added === 0 ? 'Nothing new in this statement' : `${rows(result.added)} imported`,
+        title:
+          result.added === 0 && !result.upgraded
+            ? 'Nothing new in this file'
+            : `${rows(result.added)} imported`,
         description:
-          result.skipped > 0 ? `${rows(result.skipped)} were already present.` : undefined,
+          [
+            result.upgraded ? `${rows(result.upgraded)} updated with more exact figures.` : '',
+            result.skipped > 0 ? `${rows(result.skipped)} were already present.` : '',
+          ]
+            .filter(Boolean)
+            .join(' ') || undefined,
       });
       close();
     } catch (e) {
@@ -123,8 +146,8 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
           <DialogTitle className="font-heading font-normal text-2xl">Import a statement</DialogTitle>
           <DialogDescription>
             {preview
-              ? `Detailed statement, ${day(preview.statement.period_start)} to ${day(preview.statement.period_end)}. Check it, then confirm.`
-              : 'A detailed CAMS + KFintech consolidated account statement (PDF). The password is used to read the file and is never stored.'}
+              ? `${describeStatement(preview.statement)} Check it, then confirm.`
+              : 'A detailed CAMS + KFintech statement (PDF), a Groww stock order history or holdings file, or an INDmoney trades or holdings report (.xlsx).'}
           </DialogDescription>
         </DialogHeader>
 
@@ -132,12 +155,12 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
           <div className="space-y-5">
             <div className="space-y-2">
               <Label htmlFor="inv-file" className={labelClass}>
-                Statement PDF
+                File
               </Label>
               <Input
                 id="inv-file"
                 type="file"
-                accept="application/pdf,.pdf"
+                accept="application/pdf,.pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.xlsx"
                 disabled={pending}
                 onChange={(e) => {
                   setFile(e.target.files?.[0] ?? null);
@@ -153,7 +176,7 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
 
             <div className="space-y-2">
               <Label htmlFor="inv-password" className={labelClass}>
-                Password
+                Password, for a PDF
               </Label>
               <Input
                 id="inv-password"
@@ -167,7 +190,8 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
                 }}
               />
               <p className="text-2xs text-muted-foreground">
-                The one you chose when requesting the statement.
+                The one you chose when requesting the statement. Used to read the file and never
+                stored. Spreadsheets need none.
               </p>
             </div>
 
@@ -181,12 +205,22 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
                 {' · '}
                 <span className="amount">{preview.existing_count}</span> already present
                 {' · '}
-                <span className="amount">{preview.funds.length}</span> fund
+                <span className="amount">{preview.funds.length}</span> holding
                 {preview.funds.length === 1 ? '' : 's'}
               </span>
             </p>
 
             <Refusals items={refusals} />
+
+            {!refused && preview.notes.length > 0 && (
+              <ul className="border-l-2 border-border pl-3 py-1 space-y-1">
+                {preview.notes.map((n, i) => (
+                  <li key={`${n.code}-${i}`} className="text-sm text-muted-foreground leading-relaxed">
+                    {n.message}
+                  </li>
+                ))}
+              </ul>
+            )}
 
             <div>
               {preview.funds.map((f) => (
@@ -206,9 +240,20 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
                   </div>
                   <div className="mt-0.5 flex items-baseline justify-between gap-3 text-2xs">
                     <span className="amount text-muted-foreground truncate">
-                      {f.account_ref ? `folio ${f.account_ref}` : ''}
+                      {f.account_ref
+                        ? `${preview.statement.kind === 'cas_detailed' ? 'folio' : 'account'} ${f.account_ref}`
+                        : ''}
                     </span>
-                    {f.reconciled ? (
+                    {f.reconciled === null ? (
+                      <span
+                        className={cn(
+                          'amount shrink-0',
+                          f.short ? 'text-warning' : 'text-muted-foreground',
+                        )}
+                      >
+                        {f.derived_units} units after import
+                      </span>
+                    ) : f.reconciled ? (
                       <span className="amount text-muted-foreground shrink-0">
                         {f.closing_units} units, matches the statement
                       </span>
