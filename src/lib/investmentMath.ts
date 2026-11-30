@@ -30,8 +30,12 @@ export interface LedgerTxn {
   /** > 0 acquired, < 0 given up. */
   units: number | string | null;
   price?: number | string | null;
-  /** > 0 money put into the asset, < 0 money returned to the owner. */
+  /** > 0 money put into the asset, < 0 money returned to the owner. In `currency`. */
   amount: number | string | null;
+  /** Native currency of `amount`; INR when absent. */
+  currency?: string | null;
+  /** `amount` in rupees at the rate fixed at import. Falls back to `amount` when absent. */
+  amountInr?: number | string | null;
 }
 
 export interface LatestPrice {
@@ -39,6 +43,12 @@ export interface LatestPrice {
   /** yyyy-MM-dd */
   date: string;
   price: number | string;
+  /** INR when absent. */
+  currency?: string | null;
+  /** Rupees per unit of `currency` for valuing this price. Required unless the price is in INR. */
+  inrPerUnit?: number | string | null;
+  /** yyyy-MM-dd of the rate actually used. */
+  rateDate?: string | null;
 }
 
 export interface UnitObservation {
@@ -47,6 +57,9 @@ export interface UnitObservation {
   /** yyyy-MM-dd */
   asOf: string;
   units: number | string | null;
+  /** Days the source may lag trades: a match with the ledger on any day in
+   *  [asOf - lagDays, asOf] counts. 0 when absent. */
+  lagDays?: number;
 }
 
 export interface CashFlow {
@@ -56,18 +69,33 @@ export interface CashFlow {
   amount: number;
 }
 
+/** The same holding in its own currency, for assets not priced in rupees. */
+export interface NativeFigures {
+  currency: string;
+  invested: number | null;
+  value: number | null;
+  unrealisedGain: number | null;
+}
+
 export interface Holding {
   assetId: string;
   units: number;
-  /** FIFO cost of the units still held. Null when history is incomplete. */
+  /** FIFO cost of the units still held, in rupees. Null when history is incomplete. */
   invested: number | null;
-  /** units x latest price. Null when the asset has no price. */
+  /** units x latest price, in rupees. Null when the asset has no price, or no exchange rate for a foreign price. */
   value: number | null;
   unrealisedGain: number | null;
   /** Null when history is incomplete. */
   realisedGain: number | null;
   dividends: number;
+  /** Fees, commissions and stamp duty paid, in rupees. Outside invested and gains, inside XIRR. */
+  charges: number;
   xirr: number | null;
+  /** Null for rupee assets. */
+  native: NativeFigures | null;
+  /** Rupees per unit of the price's currency used for `value`; null for rupee prices. */
+  fxRate: number | null;
+  fxRateDate: string | null;
   /** A sell or reversal needed more units than the lots held. */
   incompleteHistory: boolean;
   price: number | null;
@@ -162,19 +190,28 @@ interface AccountResult {
   lots: Lot[];
   realised: bigint;
   dividends: bigint;
+  charges: bigint;
   incomplete: boolean;
   flows: { date: string; paise: bigint }[];
 }
 
+type AmountOf = (t: LedgerTxn) => bigint;
+
+const isStampDuty = (t: LedgerTxn) => t.type === 'tax' && t.rawType === STAMP_DUTY;
+
 /** Each acquisition's share of its day's stamp duty, in paise, keyed by txn id.
  *  Split in proportion to amount with the rounding remainder carried forward,
- *  so the shares always sum to the duty exactly. */
-function dutyShares(txns: LedgerTxn[]): Map<string, bigint> {
+ *  so the shares always sum to the duty exactly. `orphanDays` are days with
+ *  duty but no acquisition to carry it. */
+function dutyShares(
+  txns: LedgerTxn[],
+  amountOf: AmountOf,
+): { shares: Map<string, bigint>; orphanDays: Set<string> } {
   const dutyByDay = new Map<string, bigint>();
   const buysByDay = new Map<string, LedgerTxn[]>();
   for (const t of txns) {
-    if (t.type === 'tax' && t.rawType === STAMP_DUTY) {
-      dutyByDay.set(t.date, (dutyByDay.get(t.date) ?? 0n) + toPaise(t.amount));
+    if (isStampDuty(t)) {
+      dutyByDay.set(t.date, (dutyByDay.get(t.date) ?? 0n) + amountOf(t));
     } else if (ACQUISITIONS.has(t.type) && toUnits(t.units) > 0n) {
       const list = buysByDay.get(t.date) ?? [];
       list.push(t);
@@ -183,10 +220,15 @@ function dutyShares(txns: LedgerTxn[]): Map<string, bigint> {
   }
 
   const shares = new Map<string, bigint>();
+  const orphanDays = new Set<string>();
   for (const [date, duty] of dutyByDay) {
     const buys = buysByDay.get(date);
-    if (!buys || duty === 0n) continue;
-    const weights = buys.map((b) => abs(toPaise(b.amount)));
+    if (duty === 0n) continue;
+    if (!buys) {
+      orphanDays.add(date);
+      continue;
+    }
+    const weights = buys.map((b) => abs(amountOf(b)));
     const total = weights.reduce((s, w) => s + w, 0n);
     let cumulative = 0n;
     let assigned = 0n;
@@ -197,7 +239,7 @@ function dutyShares(txns: LedgerTxn[]): Map<string, bigint> {
       assigned = upTo;
     });
   }
-  return shares;
+  return { shares, orphanDays };
 }
 
 function takeFromLot(lot: Lot, want: bigint): { units: bigint; cost: bigint } {
@@ -228,7 +270,7 @@ function consume(lots: Lot[], want: bigint, from: 'oldest' | 'newest') {
 
 // Lots are kept per account_ref: a redemption from one folio cannot consume
 // units bought in another.
-function walkAccount(txns: LedgerTxn[]): AccountResult {
+function walkAccount(txns: LedgerTxn[], amountOf: AmountOf): AccountResult {
   const ordered = txns
     .map((t, i) => ({ t, i }))
     .sort(
@@ -236,18 +278,26 @@ function walkAccount(txns: LedgerTxn[]): AccountResult {
         a.t.date.localeCompare(b.t.date) || dayRank(a.t.type) - dayRank(b.t.type) || a.i - b.i,
     )
     .map((x) => x.t);
-  const duty = dutyShares(ordered);
+  const { shares: duty, orphanDays } = dutyShares(ordered, amountOf);
 
-  const out: AccountResult = { lots: [], realised: 0n, dividends: 0n, incomplete: false, flows: [] };
+  const out: AccountResult = {
+    lots: [],
+    realised: 0n,
+    dividends: 0n,
+    charges: 0n,
+    incomplete: false,
+    flows: [],
+  };
 
   for (const t of ordered) {
     const units = toUnits(t.units);
-    const amount = toPaise(t.amount);
+    const amount = amountOf(t);
 
     if (ACQUISITIONS.has(t.type)) {
       // Stamp duty is money spent, not money invested: it is left out of the
       // lot's cost but stays in the cash paid, so XIRR reflects the true outlay.
       if (units > 0n) out.lots.push({ units, cost: amount });
+      out.charges += duty.get(t.id) ?? 0n;
       const paid = amount + (duty.get(t.id) ?? 0n);
       // A reinvested dividend never left or entered the owner's pocket.
       if (t.type !== 'dividend_reinvest' && paid !== 0n) {
@@ -273,6 +323,12 @@ function walkAccount(txns: LedgerTxn[]): AccountResult {
         out.lots.push({ units, cost: amount > 0n ? amount : 0n });
       }
       if (amount !== 0n) out.flows.push({ date: t.date, paise: -amount });
+    } else if (t.type === 'fee' || (isStampDuty(t) && orphanDays.has(t.date))) {
+      // Charges are money spent, like stamp duty: outside cost and realised
+      // gain, inside the cash paid that XIRR is computed from.
+      const paid = abs(amount);
+      out.charges += paid;
+      if (paid !== 0n) out.flows.push({ date: t.date, paise: -paid });
     }
   }
   return out;
@@ -327,7 +383,7 @@ export function xirr(flows: CashFlow[]): number | null {
 /** Sum of each account's most recent observed closing units for one asset. */
 export function latestObservedUnits(
   observations: UnitObservation[],
-): { units: number; asOf: string } | null {
+): { units: number; asOf: string; lagDays: number } | null {
   const latest = new Map<string, UnitObservation>();
   for (const o of observations) {
     if (o.units === null || o.units === undefined) continue;
@@ -337,14 +393,61 @@ export function latestObservedUnits(
   if (latest.size === 0) return null;
   let total = 0n;
   let asOf = '';
+  let lagDays = 0;
   for (const o of latest.values()) {
     total += toUnits(o.units);
     if (o.asOf > asOf) asOf = o.asOf;
+    lagDays = Math.max(lagDays, o.lagDays ?? 0);
   }
-  return { units: unitsNumber(total), asOf };
+  return { units: unitsNumber(total), asOf, lagDays };
+}
+
+const shiftDate = (date: string, days: number) =>
+  new Date((dayNumber(date) + days) * DAY_MS).toISOString().slice(0, 10);
+
+/** The ledger agrees with a statement when its units on the statement date,
+ *  or on any day the source may lag by, equal the statement's. Trades after
+ *  the statement date are not the statement's to know about. */
+function agreesWithObservation(
+  txns: LedgerTxn[],
+  observed: { units: number; asOf: string; lagDays: number },
+): boolean {
+  const target = toUnits(observed.units);
+  for (let back = 0; back <= observed.lagDays; back++) {
+    const cut = shiftDate(observed.asOf, -back);
+    const units = txns.reduce((sum, t) => (t.date <= cut ? sum + toUnits(t.units) : sum), 0n);
+    if (abs(units - target) <= UNIT_TOLERANCE_SCALED) return true;
+  }
+  return false;
 }
 
 /** One asset's holding from its own ledger rows (every row must share assetId). */
+const FX_DECIMALS = 8;
+const isRupee = (currency: string | null | undefined) => !currency || currency === 'INR';
+const rupeeAmount: AmountOf = (t) =>
+  toPaise(t.amountInr !== null && t.amountInr !== undefined && t.amountInr !== '' ? t.amountInr : t.amount);
+const nativeAmount: AmountOf = (t) => toPaise(t.amount);
+
+function walkAll(byAccount: Map<string, LedgerTxn[]>, amountOf: AmountOf) {
+  let invested = 0n;
+  let realised = 0n;
+  let dividends = 0n;
+  let charges = 0n;
+  let incomplete = false;
+  const flows: { date: string; paise: bigint }[] = [];
+  for (const accountTxns of byAccount.values()) {
+    const r = walkAccount(accountTxns, amountOf);
+    invested += r.lots.reduce((s, l) => s + l.cost, 0n);
+    realised += r.realised;
+    dividends += r.dividends;
+    charges += r.charges;
+    incomplete = incomplete || r.incomplete;
+    flows.push(...r.flows);
+  }
+  flows.sort((a, b) => a.date.localeCompare(b.date));
+  return { invested, realised, dividends, charges, incomplete, flows };
+}
+
 export function computeHolding(
   assetId: string,
   txns: LedgerTxn[],
@@ -360,30 +463,47 @@ export function computeHolding(
     byAccount.set(t.accountRef, list);
   }
 
-  let invested = 0n;
-  let realised = 0n;
-  let dividends = 0n;
-  let incomplete = false;
-  const flowPaise: { date: string; paise: bigint }[] = [];
-  for (const accountTxns of byAccount.values()) {
-    const r = walkAccount(accountTxns);
-    invested += r.lots.reduce((s, l) => s + l.cost, 0n);
-    realised += r.realised;
-    dividends += r.dividends;
-    incomplete = incomplete || r.incomplete;
-    flowPaise.push(...r.flows);
-  }
-  flowPaise.sort((a, b) => a.date.localeCompare(b.date));
-  const flows: CashFlow[] = flowPaise.map((f) => ({ date: f.date, amount: rupees(f.paise) }));
+  const inr = walkAll(byAccount, rupeeAmount);
+  const { invested, realised, dividends, charges, incomplete } = inr;
+  const flows: CashFlow[] = inr.flows.map((f) => ({ date: f.date, amount: rupees(f.paise) }));
 
   const held = unitsScaled > UNIT_TOLERANCE_SCALED;
-  const valuePaise =
+  const nativeCurrency = txns.find((t) => !isRupee(t.currency))?.currency ?? price?.currency ?? 'INR';
+  const priceInRupees = price !== null && isRupee(price.currency);
+  const fxScaled =
+    price === null || priceInRupees ? null : toScaled(price.inrPerUnit ?? null, FX_DECIMALS) || null;
+  const nativeValuePaise =
     price === null
       ? null
       : divRound(
           unitsScaled * toScaled(price.price, PRICE_DECIMALS),
           10n ** BigInt(UNIT_DECIMALS + PRICE_DECIMALS - MONEY_DECIMALS),
         );
+  // A foreign price with no exchange rate has no rupee value: it is left out
+  // rather than added to rupee totals as if it were rupees.
+  const valuePaise =
+    price === null
+      ? null
+      : priceInRupees
+        ? nativeValuePaise
+        : fxScaled === null
+          ? null
+          : divRound(
+              unitsScaled * toScaled(price.price, PRICE_DECIMALS) * fxScaled,
+              10n ** BigInt(UNIT_DECIMALS + PRICE_DECIMALS + FX_DECIMALS - MONEY_DECIMALS),
+            );
+
+  let native: NativeFigures | null = null;
+  if (!isRupee(nativeCurrency)) {
+    const n = walkAll(byAccount, nativeAmount);
+    const nativeValue = price !== null && !priceInRupees ? nativeValuePaise : null;
+    native = {
+      currency: nativeCurrency,
+      invested: n.incomplete ? null : rupees(n.invested),
+      value: nativeValue === null ? null : rupees(nativeValue),
+      unrealisedGain: n.incomplete || nativeValue === null ? null : rupees(nativeValue - n.invested),
+    };
+  }
 
   let rate: number | null = null;
   if (!incomplete && (!held || valuePaise !== null)) {
@@ -404,13 +524,17 @@ export function computeHolding(
     unrealisedGain: incomplete || valuePaise === null ? null : rupees(valuePaise - invested),
     realisedGain: incomplete ? null : rupees(realised),
     dividends: rupees(dividends),
+    charges: rupees(charges),
     xirr: rate,
+    native,
+    fxRate: fxScaled === null ? null : Number(fxScaled) / 10 ** FX_DECIMALS,
+    fxRateDate: fxScaled === null ? null : (price?.rateDate ?? null),
     incompleteHistory: incomplete,
     price: price === null ? null : Number(price.price),
     priceDate: price?.date ?? null,
     observedUnits: observed?.units ?? null,
     observedAsOf: observed?.asOf ?? null,
-    unitsMismatch: observed !== null && unitsDiffer(unitsNumber(unitsScaled), observed.units),
+    unitsMismatch: observed !== null && !agreesWithObservation(txns, observed),
     flows,
   };
 }
