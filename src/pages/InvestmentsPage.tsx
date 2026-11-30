@@ -1,0 +1,437 @@
+import { useState } from 'react';
+import { motion, AnimatePresence } from 'framer-motion';
+import { format } from 'date-fns';
+import { ChevronDown, FileUp, Sprout } from 'lucide-react';
+import { AppLayout } from '@/components/layout/AppLayout';
+import { ImportStatementDialog } from '@/components/investments/ImportStatementDialog';
+import {
+  useInvestments,
+  type AssetTransactionRow,
+  type FundHolding,
+} from '@/hooks/useInvestments';
+import { formatINR } from '@/lib/formatCurrency';
+import { PALETTE } from '@/lib/categoryColors';
+import { Skeleton } from '@/components/ui/skeleton';
+import { cn } from '@/lib/utils';
+
+const LEDGER_PAGE = 24;
+
+const day = (d: string) => format(new Date(`${d}T12:00:00`), 'd MMM yyyy');
+const rupee = (n: number) => formatINR(Math.round(n), false);
+const signedRupee = (n: number) => `${n > 0 ? '+' : ''}${rupee(n)}`;
+const percent = (rate: number) => `${rate > 0 ? '+' : ''}${(rate * 100).toFixed(1)}%`;
+const xirrPercent = (rate: number) => `${rate > 0 ? '+' : ''}${(rate * 100).toFixed(2)}%`;
+const units = (n: number) =>
+  n.toLocaleString('en-IN', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+const navPrice = (n: number) =>
+  n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+
+const TYPE_LABEL: Record<string, string> = {
+  buy: 'buy',
+  sell: 'sell',
+  switch_in: 'switch in',
+  switch_out: 'switch out',
+  dividend_payout: 'dividend',
+  dividend_reinvest: 'dividend reinvested',
+  tax: 'tax',
+  reversal: 'reversal',
+  contribution: 'contribution',
+  interest: 'interest',
+  fee: 'fee',
+};
+
+const TAX_LABEL: Record<string, string> = {
+  STAMP_DUTY_TAX: 'stamp duty',
+  STT_TAX: 'STT',
+  TDS_TAX: 'TDS',
+};
+
+const typeLabel = (t: AssetTransactionRow) =>
+  (t.txn_type === 'tax' && t.raw_type && TAX_LABEL[t.raw_type]) || TYPE_LABEL[t.txn_type] || t.txn_type;
+
+const gainTone = (n: number | null) => (n !== null && n > 0 ? 'text-gold' : 'text-foreground');
+
+function Stat({
+  label,
+  loading,
+  children,
+  note,
+}: {
+  label: string;
+  loading: boolean;
+  children: React.ReactNode;
+  note?: React.ReactNode;
+}) {
+  return (
+    <div>
+      <p className="text-2xs font-mono uppercase tracking-widest text-muted-foreground mb-1">
+        {label}
+      </p>
+      {loading ? <Skeleton className="h-7 w-24 bg-muted/20" /> : children}
+      {!loading && note ? (
+        <p className="text-2xs font-mono text-muted-foreground mt-0.5">{note}</p>
+      ) : null}
+    </div>
+  );
+}
+
+function Ledger({ rows }: { rows: AssetTransactionRow[] }) {
+  const [limit, setLimit] = useState(LEDGER_PAGE);
+  return (
+    <div className="mt-2 pl-3 border-l border-border/50">
+      <div className="hidden sm:grid grid-cols-[6.5rem_1fr_7rem_6rem_7.5rem] gap-3 py-1 text-2xs font-mono uppercase tracking-wider text-muted-foreground">
+        <span>Date</span>
+        <span>Type</span>
+        <span className="text-right">Units</span>
+        <span className="text-right">Price</span>
+        <span className="text-right">Amount</span>
+      </div>
+      {rows.slice(0, limit).map((t) => (
+        <div
+          key={t.id}
+          className="grid grid-cols-[5.5rem_1fr_auto] sm:grid-cols-[6.5rem_1fr_7rem_6rem_7.5rem] gap-x-3 py-1 text-xs items-baseline"
+        >
+          <span className="amount text-muted-foreground">{day(t.txn_date)}</span>
+          <span className="text-muted-foreground truncate">{typeLabel(t)}</span>
+          <span className="hidden sm:block amount text-right text-muted-foreground">
+            {t.units !== null ? units(t.units) : ''}
+          </span>
+          <span className="hidden sm:block amount text-right text-muted-foreground">
+            {t.price !== null ? navPrice(t.price) : ''}
+          </span>
+          <span className="amount text-right">
+            {t.amount !== null ? formatINR(t.amount, true) : ''}
+          </span>
+          {t.units !== null && (
+            <span className="sm:hidden col-span-3 amount text-2xs text-muted-foreground">
+              {units(t.units)} units{t.price !== null ? ` at ${navPrice(t.price)}` : ''}
+            </span>
+          )}
+        </div>
+      ))}
+      {rows.length > limit && (
+        <button
+          onClick={() => setLimit((l) => l + LEDGER_PAGE)}
+          className="mt-1 text-[10px] font-mono uppercase tracking-wider text-primary/70 hover:text-primary transition-colors"
+        >
+          Show {Math.min(LEDGER_PAGE, rows.length - limit)} more
+          <span className="text-muted-foreground ml-1.5">of {rows.length}</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
+function FundRow({
+  holding,
+  index,
+  maxValue,
+  expanded,
+  onToggle,
+}: {
+  holding: FundHolding;
+  index: number;
+  maxValue: number;
+  expanded: boolean;
+  onToggle: () => void;
+}) {
+  const h = holding;
+  const held = h.units > 0;
+  const barWidth = maxValue > 0 && h.value ? (h.value / maxValue) * 100 : 0;
+  const gainPct =
+    h.unrealisedGain !== null && h.invested ? h.unrealisedGain / h.invested : null;
+  const avgNav = held && h.invested !== null ? h.invested / h.units : null;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: Math.min(index, 12) * 0.02, duration: 0.3 }}
+      className="border-b border-border/50 last:border-b-0 py-3.5"
+    >
+      <button onClick={onToggle} aria-expanded={expanded} className="group w-full text-left">
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="font-heading text-lg font-normal truncate group-hover:text-primary transition-colors">
+            {h.asset.name}
+          </span>
+          <span className="flex items-baseline gap-2 shrink-0">
+            <span className="amount text-sm">
+              {h.value !== null ? rupee(h.value) : 'no price'}
+            </span>
+            <ChevronDown
+              className={cn(
+                'w-3.5 h-3.5 self-center text-muted-foreground transition-transform',
+                expanded && 'rotate-180',
+              )}
+            />
+          </span>
+        </div>
+
+        <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
+          <span className="amount">{held ? `${units(h.units)} units` : 'fully redeemed'}</span>
+          {h.invested !== null && held && (
+            <span className="amount">invested {rupee(h.invested)}</span>
+          )}
+          {avgNav !== null && <span className="amount">avg NAV {navPrice(avgNav)}</span>}
+          {h.price !== null && held && (
+            <span className="amount">
+              NAV {navPrice(h.price)}
+              {h.priceDate ? ` (${day(h.priceDate)})` : ''}
+            </span>
+          )}
+          {h.unrealisedGain !== null && held && (
+            <span className="amount">
+              gain{' '}
+              <span className={gainTone(h.unrealisedGain)}>
+                {signedRupee(h.unrealisedGain)}
+                {gainPct !== null ? ` (${percent(gainPct)})` : ''}
+              </span>
+            </span>
+          )}
+          {h.realisedGain ? (
+            <span className="amount">
+              realised <span className={gainTone(h.realisedGain)}>{signedRupee(h.realisedGain)}</span>
+            </span>
+          ) : null}
+          {h.xirr !== null && <span className="amount">XIRR {xirrPercent(h.xirr)}</span>}
+        </div>
+
+        <div className="mt-2 h-1.5 w-full rounded-full bg-muted/20 overflow-hidden">
+          <motion.div
+            initial={{ width: 0 }}
+            animate={{ width: `${barWidth}%` }}
+            transition={{ delay: 0.2, duration: 0.5 }}
+            className="h-full rounded-full"
+            style={{ backgroundColor: PALETTE[index % PALETTE.length] }}
+          />
+        </div>
+      </button>
+
+      {h.unitsMismatch && h.observedUnits !== null && h.observedAsOf && (
+        <p className="mt-1.5 text-2xs text-warning">
+          Units do not match the statement: the ledger adds up to{' '}
+          <span className="amount">{units(h.units)}</span>, the statement of {day(h.observedAsOf)}{' '}
+          closed at <span className="amount">{units(h.observedUnits)}</span>.
+        </p>
+      )}
+      {h.incompleteHistory && (
+        <p className="mt-1.5 text-2xs text-muted-foreground">
+          History is incomplete: units were sold that no imported purchase accounts for. Value
+          only; left out of invested, gain and XIRR.
+        </p>
+      )}
+      {held && h.value === null && (
+        <p className="mt-1.5 text-2xs text-muted-foreground">
+          No price has been fetched for this fund yet, so it has no value or gain.
+        </p>
+      )}
+
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            initial={{ opacity: 0, height: 0 }}
+            animate={{ opacity: 1, height: 'auto' }}
+            exit={{ opacity: 0, height: 0 }}
+            transition={{ duration: 0.18 }}
+            className="overflow-hidden"
+          >
+            <Ledger rows={h.ledger} />
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
+  );
+}
+
+export default function InvestmentsPage() {
+  const { view, isLoading, isError, refetch } = useInvestments();
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [showRedeemed, setShowRedeemed] = useState(false);
+
+  const holdings = view?.holdings ?? [];
+  const heldFunds = holdings.filter((h) => h.units > 0);
+  const redeemedFunds = holdings.filter((h) => h.units <= 0);
+  const totals = view?.totals;
+  const isEmpty = !isLoading && !isError && holdings.length === 0;
+  const maxValue = holdings.reduce((m, h) => Math.max(m, h.value ?? 0), 0);
+  const totalGainPct =
+    totals && totals.invested > 0 ? totals.unrealisedGain / totals.invested : null;
+
+  return (
+    <AppLayout>
+      <div className="px-5 pt-safe pb-4 page-shell">
+        <motion.div
+          initial={{ opacity: 0, y: -12 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.4 }}
+          className="mb-8 border-b border-border/50 pb-4 flex items-end justify-between gap-4"
+        >
+          <div>
+            <h1 className="text-3xl font-heading font-bold text-foreground leading-none">
+              Investments
+            </h1>
+            <p className="text-xs font-mono text-muted-foreground mt-2 uppercase tracking-widest">
+              Mutual funds
+            </p>
+          </div>
+          {!isEmpty && !isError && (
+            <button
+              onClick={() => setImportOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground hover:bg-muted/30 transition-colors shrink-0"
+            >
+              <FileUp className="w-4 h-4" /> Import
+            </button>
+          )}
+        </motion.div>
+
+        {isError ? (
+          <div className="text-center py-16">
+            <p className="font-medium">Could not load your investments</p>
+            <p className="text-sm text-muted-foreground mt-1 max-w-sm mx-auto">
+              Nothing is lost. The holdings could not be read just now.
+            </p>
+            <button
+              onClick={() => refetch()}
+              className="mt-5 inline-flex items-center px-4 py-2 rounded-lg border border-border text-sm font-medium hover:bg-muted/30 transition-colors"
+            >
+              Try again
+            </button>
+          </div>
+        ) : isEmpty ? (
+          <div className="text-center py-16">
+            <Sprout className="w-10 h-10 mx-auto mb-4 text-muted-foreground/30" />
+            <p className="font-medium">No holdings yet</p>
+            <p className="text-sm text-muted-foreground mt-1 max-w-sm mx-auto">
+              Import a detailed CAMS + KFintech statement and every fund appears here with each
+              purchase behind it. Nothing is typed in by hand.
+            </p>
+            <button
+              onClick={() => setImportOpen(true)}
+              className="mt-5 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium"
+            >
+              <FileUp className="w-4 h-4" /> Import a statement
+            </button>
+          </div>
+        ) : (
+          <>
+            <motion.div
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="stat-strip items-stretch mb-3 pb-5 border-b border-border/60"
+            >
+              <Stat label="Value" loading={isLoading}>
+                <p className="text-xl sm:text-2xl font-semibold text-foreground currency-display">
+                  {rupee(totals?.value ?? 0)}
+                </p>
+              </Stat>
+              <Stat label="Invested" loading={isLoading}>
+                <p className="text-xl sm:text-2xl font-semibold text-foreground currency-display">
+                  {rupee(totals?.invested ?? 0)}
+                </p>
+              </Stat>
+              <Stat
+                label="Gain"
+                loading={isLoading}
+                note={totalGainPct !== null ? percent(totalGainPct) : undefined}
+              >
+                <p
+                  className={cn(
+                    'text-xl sm:text-2xl font-semibold currency-display',
+                    gainTone(totals?.unrealisedGain ?? null),
+                  )}
+                >
+                  {signedRupee(totals?.unrealisedGain ?? 0)}
+                </p>
+              </Stat>
+              <Stat label="XIRR" loading={isLoading} note="a year, money-weighted">
+                <p className="text-xl sm:text-2xl font-semibold text-foreground currency-display">
+                  {totals && totals.xirr !== null ? xirrPercent(totals.xirr) : '—'}
+                </p>
+              </Stat>
+            </motion.div>
+
+            {!isLoading && view && totals && (
+              <div className="mb-8 space-y-1 text-2xs text-muted-foreground">
+                <p>
+                  Holdings as of{' '}
+                  <span className="amount text-foreground">
+                    {view.holdingsAsOf ? day(view.holdingsAsOf) : 'unknown'}
+                  </span>
+                  {' · '}prices as of{' '}
+                  <span className="amount text-foreground">
+                    {view.pricesAsOf ? day(view.pricesAsOf) : 'not fetched yet'}
+                  </span>
+                  {view.oldestPriceDate && view.oldestPriceDate !== view.pricesAsOf && (
+                    <>
+                      {' '}
+                      (oldest <span className="amount">{day(view.oldestPriceDate)}</span>)
+                    </>
+                  )}
+                </p>
+                {totals.realisedGain !== 0 && (
+                  <p>
+                    Realised so far{' '}
+                    <span className={cn('amount', gainTone(totals.realisedGain))}>
+                      {signedRupee(totals.realisedGain)}
+                    </span>
+                    , kept apart from the gain above.
+                  </p>
+                )}
+                {totals.excludedCount > 0 && (
+                  <p>
+                    {plural(totals.excludedCount, 'fund')} left out of invested, gain and XIRR
+                    because {totals.excludedCount === 1 ? 'its' : 'their'} purchase history is
+                    incomplete. {totals.excludedCount === 1 ? 'It still counts' : 'They still count'}{' '}
+                    toward value.
+                  </p>
+                )}
+                {totals.unpricedCount > 0 && (
+                  <p>
+                    {plural(totals.unpricedCount, 'fund')} without a price yet, so value and gain
+                    are understated and XIRR is withheld.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {isLoading ? (
+              <div className="space-y-2">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <Skeleton key={i} className="h-16 rounded bg-muted/20" />
+                ))}
+              </div>
+            ) : (
+              <div>
+                <p className="text-2xs font-mono uppercase tracking-widest text-muted-foreground mb-1">
+                  {plural(heldFunds.length, 'fund')} by value
+                </p>
+                {[...heldFunds, ...(showRedeemed ? redeemedFunds : [])].map((h, i) => (
+                  <FundRow
+                    key={h.assetId}
+                    holding={h}
+                    index={i}
+                    maxValue={maxValue}
+                    expanded={expanded === h.assetId}
+                    onToggle={() => setExpanded(expanded === h.assetId ? null : h.assetId)}
+                  />
+                ))}
+                {redeemedFunds.length > 0 && (
+                  <button
+                    onClick={() => setShowRedeemed((v) => !v)}
+                    className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary/70 hover:text-primary transition-colors"
+                  >
+                    {showRedeemed ? 'Hide' : 'Show'} {plural(redeemedFunds.length, 'fully redeemed fund')}
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      <ImportStatementDialog open={importOpen} onOpenChange={setImportOpen} />
+    </AppLayout>
+  );
+}
