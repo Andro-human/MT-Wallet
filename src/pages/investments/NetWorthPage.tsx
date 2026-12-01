@@ -1,3 +1,4 @@
+import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { format } from 'date-fns';
@@ -7,10 +8,14 @@ import { BalanceRow } from '@/components/investments/ManualHoldingRows';
 import { InvestmentToolbar } from '@/components/investments/InvestmentsLayout';
 import { useInvestmentActions } from '@/components/investments/investmentActions';
 import { DayAmount, ReturnsStrip } from '@/components/investments/HoldingParts';
-import { HOLDING_NOUN, gainTone, percent, plural, rupee, signedRupee, since, xirrPercent } from '@/components/investments/format';
-import { CLASS_SLUG, useInvestments, type AssetClassKey, type AssetClassView, type FundHolding } from '@/hooks/useInvestments';
+import { HOLDING_NOUN, day, gainTone, percent, plural, rupee, signedRupee, since, xirrPercent } from '@/components/investments/format';
+import { GrowthChart } from '@/components/investments/GrowthChart';
+import { netWorthSeries, seriesOf } from '@/lib/investmentHistory';
+import { withinPeriod } from '@/lib/chartPeriod';
+import { useChartPrefs } from '@/hooks/useChartPrefs';
+import { CLASS_SLUG, useInvestmentHistory, useInvestments, type AssetClassKey, type AssetClassView, type FundHolding } from '@/hooks/useInvestments';
 import { topMovers } from '@/lib/investmentMath';
-import { useCardDues } from '@/hooks/useCardDues';
+import { useCardDues, useCardDuesHistory } from '@/hooks/useCardDues';
 import type { BankAccountInfo } from '@/hooks/useBankAccounts';
 import type { CardDue } from '@/lib/cardDues';
 import { formatINR } from '@/lib/formatCurrency';
@@ -136,7 +141,31 @@ export default function NetWorthPage() {
   const maxBank = bankRows.reduce((m, h) => Math.max(m, h.value ?? 0), 0);
   const movers = topMovers(holdings);
   const dues = useCardDues();
+  const { history, isLoading: historyLoading } = useInvestmentHistory();
+  const growth = useMemo(
+    () => (history && view ? seriesOf(history, () => true, { date: today, holdings: view.holdings }) : []),
+    [history, view, today],
+  );
+  const prefs = useChartPrefs();
+  const worthView = prefs.view === 'net_worth';
+  const duesHistory = useCardDuesHistory(history?.[0]?.month ?? null, worthView);
+  const worth = useMemo(
+    () =>
+      history && view && duesHistory.byMonth && !dues.isLoading
+        ? netWorthSeries(history, { date: today, holdings: view.holdings, dues: dues.total }, duesHistory.byMonth)
+        : null,
+    [history, view, duesHistory.byMonth, dues.isLoading, dues.total, today],
+  );
+  const bankSince = useMemo(() => {
+    const dates = (bank?.holdings ?? []).flatMap((h) => h.balances.map((b) => b.as_of));
+    return dates.length ? dates.sort()[0] : null;
+  }, [bank]);
+  const chartPoints = withinPeriod(worthView ? (worth?.points ?? []) : growth, prefs.period, today);
+  const chartLoading = historyLoading || (worthView && (duesHistory.isLoading || dues.isLoading || !worth));
   const hasCards = dues.cards.length > 0;
+  const [showIdleCards, setShowIdleCards] = useState(false);
+  const spentCards = dues.cards.filter((d) => d.spent > 0);
+  const idleCards = dues.cards.filter((d) => d.spent <= 0);
   const netWorth = totals ? totals.netWorth - dues.total : null;
   const today1D = totals?.dayChange ?? null;
 
@@ -247,6 +276,33 @@ export default function NetWorthPage() {
             </div>
           )}
 
+          {!isLoading && (
+            <GrowthChart
+              points={chartPoints}
+              loading={chartLoading}
+              controls={{
+                period: prefs.period,
+                onPeriod: prefs.setPeriod,
+                view: prefs.view,
+                onView: prefs.setView,
+                isDefault: prefs.isDefault(true),
+                onMakeDefault: () => prefs.saveDefault(true),
+                saving: prefs.saving,
+              }}
+              note={
+                worthView ? (
+                  <>
+                    Each month-end is investments plus bank balances, less that month's card spend. At cost counts
+                    investments at what you paid, so the gold band between the lines is your returns.
+                    {bankSince && chartPoints.length > 0 && bankSince > chartPoints[0].date && (
+                      <> Bank balances count from {day(bankSince)}, the first one entered.</>
+                    )}
+                  </>
+                ) : undefined
+              }
+            />
+          )}
+
           {!isLoading && today1D && (
             <section className="mb-10">
               <div className="flex items-baseline justify-between gap-3 border-b border-border/60 pb-1.5">
@@ -315,15 +371,26 @@ export default function NetWorthPage() {
               <section>
                 <div className="flex items-baseline justify-between gap-3 border-b border-border/60 pb-1.5">
                   <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground">
-                    Liabilities · {hasCards ? plural(dues.cards.length, 'card') : 'cards'}
+                    Liabilities · {hasCards ? `${plural(spentCards.length, 'card')} with spend` : 'cards'}
                   </h2>
                   {hasCards && <span className="amount text-sm">{rupee(dues.total)}</span>}
                 </div>
                 {hasCards ? (
                   <>
-                    {dues.cards.map((d) => (
+                    {[...spentCards, ...(showIdleCards ? idleCards : [])].map((d) => (
                       <CardRow key={`${d.card.bankName}|${d.card.accountLast4}`} due={d} />
                     ))}
+                    {spentCards.length === 0 && !showIdleCards && (
+                      <p className="py-3 text-xs text-muted-foreground">No card spend yet this month.</p>
+                    )}
+                    {idleCards.length > 0 && (
+                      <button
+                        onClick={() => setShowIdleCards((v) => !v)}
+                        className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary/70 hover:text-primary transition-colors"
+                      >
+                        {showIdleCards ? 'Hide' : 'Show'} {plural(idleCards.length, 'card')} with no spend
+                      </button>
+                    )}
                     <p className="mt-2 text-2xs text-muted-foreground">
                       Card dues are this calendar month's counted spend, in IST, on the cards you marked.
                     </p>

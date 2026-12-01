@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cardDues, istMonthStart, type CardTxn } from '@/lib/cardDues';
+import { cardDues, cardDuesByMonth, istMonthStart, type CardTxn } from '@/lib/cardDues';
 
 const card = {
   display: 'Example Card ••1111',
@@ -57,5 +57,18 @@ describe('card dues', () => {
   it('starts the month at midnight IST', () => {
     expect(istMonthStart(new Date('2026-11-30T19:00:00Z'))).toBe('2026-12-01T00:00:00+05:30');
     expect(istMonthStart(new Date('2026-11-30T18:00:00Z'))).toBe('2026-11-01T00:00:00+05:30');
+  });
+});
+
+describe('card dues by month', () => {
+  it('groups each card debit into its IST month', () => {
+    const rows = [
+      txn({ amount: 100, transacted_at: '2026-10-31T19:00:00Z' }),
+      txn({ amount: 200, transacted_at: '2026-10-31T18:00:00Z' }),
+    ];
+    expect([...cardDuesByMonth([card], rows, none)]).toEqual([
+      ['2026-11', 100],
+      ['2026-10', 200],
+    ]);
   });
 });

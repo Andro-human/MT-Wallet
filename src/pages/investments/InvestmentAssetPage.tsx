@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { format } from 'date-fns';
@@ -5,7 +6,11 @@ import { BalanceRow, FdRow } from '@/components/investments/ManualHoldingRows';
 import { useInvestmentActions } from '@/components/investments/investmentActions';
 import { BackLink, HoldingFacts, Ledger, ReturnsStrip } from '@/components/investments/HoldingParts';
 import { unitPlaces } from '@/components/investments/format';
-import { useInvestments } from '@/hooks/useInvestments';
+import { useInvestmentHistory, useInvestments } from '@/hooks/useInvestments';
+import { GrowthChart } from '@/components/investments/GrowthChart';
+import { seriesOf } from '@/lib/investmentHistory';
+import { withinPeriod } from '@/lib/chartPeriod';
+import { useChartPrefs } from '@/hooks/useChartPrefs';
 import { Skeleton } from '@/components/ui/skeleton';
 
 export default function InvestmentAssetPage() {
@@ -16,6 +21,16 @@ export default function InvestmentAssetPage() {
 
   const c = view?.classes.find((x) => x.slug === classSlug);
   const h = c?.holdings.find((x) => x.assetId === assetId);
+  const { history, isLoading: historyLoading } = useInvestmentHistory();
+  const prefs = useChartPrefs();
+  const charted = !!h && h.kind !== 'cash' && !h.valueOnly && !h.incompleteHistory;
+  const growth = useMemo(
+    () =>
+      history && view && charted
+        ? seriesOf(history, (x) => x.assetId === assetId, { date: today, holdings: view.holdings })
+        : [],
+    [history, view, charted, assetId, today],
+  );
 
   if (isLoading) {
     return (
@@ -39,6 +54,19 @@ export default function InvestmentAssetPage() {
   }
 
   const manual = h.kind === 'fd' || h.kind === 'cash' || h.valueOnly;
+  const chart = (
+    <GrowthChart
+      points={withinPeriod(growth, prefs.period, today)}
+      loading={historyLoading}
+      controls={{
+        period: prefs.period,
+        onPeriod: prefs.setPeriod,
+        isDefault: prefs.isDefault(false),
+        onMakeDefault: () => prefs.saveDefault(false),
+        saving: prefs.saving,
+      }}
+    />
+  );
   const counted = !h.incompleteHistory && !h.valueOnly;
 
   return (
@@ -55,6 +83,8 @@ export default function InvestmentAssetPage() {
           <p className="text-xs font-mono text-muted-foreground mt-2 uppercase tracking-widest">{h.asset.ticker}</p>
         )}
       </motion.div>
+
+      {manual && charted && chart}
 
       {manual ? (
         h.kind === 'fd' ? (
@@ -92,6 +122,7 @@ export default function InvestmentAssetPage() {
           <div className="mb-8">
             <HoldingFacts holding={h} showDay={false} />
           </div>
+          {charted && chart}
           <section>
             <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground border-b border-border/60 pb-1.5 mb-1">
               Transactions

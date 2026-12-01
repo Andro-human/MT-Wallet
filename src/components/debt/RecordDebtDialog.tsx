@@ -4,6 +4,7 @@ import { Search, ArrowLeft, Check, PenLine } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { DateField } from '@/components/ui/date-picker';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
@@ -306,7 +307,7 @@ export function RecordDebtDialog({
               </div>
               <div className="space-y-2">
                 <Label className="text-sm text-muted-foreground">Date</Label>
-                <Input type="date" value={mDate} onChange={(e) => setMDate(e.target.value)} />
+                <DateField value={mDate} onChange={setMDate} />
               </div>
             </div>
             <div className="space-y-2">
