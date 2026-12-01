@@ -3,6 +3,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { BankAccountAlias, BankAccountNickname } from '@/types/database';
 import { toTechnicalDisplay } from '@/lib/bankDisplay';
+import { latestBalanceByKey, type SmsBalanceRow } from '@/lib/smsBalance';
 
 export interface BankAccountInfo {
   /** Display name shown in UI — nickname if set, otherwise "HDFC ••1234" */
@@ -23,6 +24,8 @@ export interface BankAccountInfo {
   rawAccounts: { bankName: string; accountLast4: string }[];
   /** Set when this row exists only as a saved preset (no transactions yet) */
   savedAccountId: string | null;
+  /** Newest balance an SMS stated: a bank account's balance or a card's available limit. */
+  available?: { value: number; at: string } | null;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -37,6 +40,24 @@ interface BankSummaryRow {
   bank_name: string | null;
   account_last4: string | null;
   txn_count: number;
+}
+
+/** Newest first. Empty rather than failing, so the page still loads without the column. */
+async function fetchStatedBalances(userId: string): Promise<SmsBalanceRow[]> {
+  try {
+    // available_balance is newer than the generated Supabase types.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (supabase as any)
+      .from('transactions')
+      .select('id, transacted_at, account_last4, bank_name, available_balance')
+      .eq('user_id', userId)
+      .not('available_balance', 'is', null)
+      .order('transacted_at', { ascending: false })
+      .limit(1000);
+    return error ? [] : ((data ?? []) as SmsBalanceRow[]);
+  } catch {
+    return [];
+  }
 }
 
 async function fetchBankSummaryRows(userId: string): Promise<BankSummaryRow[]> {
@@ -281,7 +302,7 @@ export function useBankAccounts() {
     queryFn: async () => {
       if (!user) return [];
 
-      const [bankRows, aliasResult, nicknameResult, savedResult] = await Promise.all([
+      const [bankRows, aliasResult, nicknameResult, savedResult, balanceRows] = await Promise.all([
         fetchBankSummaryRows(user.id),
         supabase
           .from('bank_account_aliases')
@@ -295,6 +316,7 @@ export function useBankAccounts() {
           .from('saved_bank_accounts')
           .select('*')
           .eq('user_id', user.id),
+        fetchStatedBalances(user.id),
       ]);
 
       if (aliasResult.error) throw aliasResult.error;
@@ -393,6 +415,11 @@ export function useBankAccounts() {
         });
       }
 
+      const availableByGroup = latestBalanceByKey(balanceRows, (row) => {
+        const resolved = resolve(row.bank_name || '', row.account_last4 || '');
+        return makeKey(resolved.bankName, resolved.accountLast4);
+      });
+
       const accounts: BankAccountInfo[] = [];
       groupMap.forEach(({ bankName, accountLast4, count, rawAccounts, savedAccountId }) => {
         const technicalDisplay = makeDisplay(bankName, accountLast4);
@@ -415,6 +442,7 @@ export function useBankAccounts() {
             return { bankName: bn, accountLast4: al4 };
           }),
           savedAccountId,
+          available: availableByGroup.get(key) ?? null,
         });
       });
 
