@@ -373,6 +373,7 @@ export type ImportErrorCode =
   | 'unsupported_day'
   | 'no_stock_trades'
   | 'checks_failed'
+  | 'bse_order_truncated'
   | 'unauthorized'
   | 'too_large'
   | 'network'
@@ -388,6 +389,8 @@ const IMPORT_ERROR_TEXT: Record<ImportErrorCode, string> = {
   unsupported_day: 'This kind of trading day is not supported yet. Nothing was imported.',
   no_stock_trades: 'This contract note has no stock trades, so there is nothing to import.',
   checks_failed: 'This contract note does not add up. Nothing was imported.',
+  bse_order_truncated:
+    'A BSE order number on this contract note is cut short. Import the Groww order history first, then this note. Nothing was imported.',
   invalid_request: 'The file did not reach the server intact. Choose it again and retry.',
   refused: 'The statement was read but cannot be imported.',
   unauthorized: 'The server rejected your API key. Check it in Settings.',
@@ -424,7 +427,7 @@ function fileToBase64(file: File): Promise<string> {
 }
 
 /** The server's wording for these names the failed check; it never quotes the document. */
-const CONTRACT_NOTE_CODES = ['unsupported_layout', 'unsupported_day', 'no_stock_trades', 'checks_failed'];
+const CONTRACT_NOTE_CODES = ['unsupported_layout', 'unsupported_day', 'no_stock_trades', 'checks_failed', 'bse_order_truncated'];
 
 const KNOWN_CODES: ReadonlySet<string> = new Set([
   'bad_password',
