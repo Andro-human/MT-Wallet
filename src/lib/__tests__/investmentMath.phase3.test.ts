@@ -142,6 +142,13 @@ describe('computeLedgerHolding', () => {
     expect(h.xirr).not.toBeNull();
   });
 
+  it('flags rows that no longer add up to the passbook balance', () => {
+    const obs = (value: number) => [{ assetId: 'a', accountRef: '', asOf: '2026-04-30', units: null, value }];
+    expect(computeLedgerHolding('a', rows, obs(5000)).balanceMismatch).toBe(false);
+    expect(computeLedgerHolding('a', rows, obs(5300)).balanceMismatch).toBe(true);
+    expect(computeLedgerHolding('a', rows, []).balanceMismatch).toBe(false);
+  });
+
   it('treats transfers in as money in and withdrawals as money out', () => {
     const h = computeLedgerHolding(
       'a',
