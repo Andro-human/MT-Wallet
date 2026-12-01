@@ -98,6 +98,8 @@ vi.mock('@/hooks/useInvestments', async (importOriginal) => ({
   useInvestments: () => ({ view, isLoading: false, isError: false, error: null, refetch: vi.fn() }),
   useRefreshPrices: () => ({ mutate: vi.fn(), isPending: false }),
 }));
+const dues = vi.hoisted(() => ({ current: { cards: [] as unknown[], total: 0, monthStart: '', isLoading: false } }));
+vi.mock('@/hooks/useCardDues', () => ({ useCardDues: () => dues.current }));
 vi.mock('@/components/investments/BrokerMailStatus', () => ({ BrokerMailStatus: () => null }));
 vi.mock('@/components/investments/ImportStatementDialog', () => ({ ImportStatementDialog: () => null }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
@@ -138,6 +140,41 @@ describe('net worth page', () => {
     expect(view.totals.dayChange?.amount).toBe(300 * 5);
     expect(screen.getByRole('link', { name: /Example Index Fund/ })).toHaveAttribute('href', '/investments/mutual-funds/fund-a');
     expect(screen.getByText('None since the last prices')).toBeInTheDocument();
+  });
+});
+
+describe('liabilities', () => {
+  it('takes marked cards’ spend this month off net worth and links each card to its transactions', () => {
+    const cardAccount = {
+      display: 'Example Card ••1111',
+      technicalDisplay: 'Example ••1111',
+      nickname: '',
+      nicknameId: null,
+      bankName: 'Example',
+      accountLast4: '1111',
+      transactionCount: 3,
+      rawAccounts: [{ bankName: 'Example', accountLast4: '1111' }],
+      savedAccountId: null,
+      available: { value: 40000, at: '2026-12-01T10:00:00Z' },
+      isCard: true,
+    };
+    dues.current = { cards: [{ card: cardAccount, spent: 2000, count: 3 }], total: 2000, monthStart: '', isLoading: false };
+    try {
+      at('/investments');
+      expect(screen.getByText(rupee(view.totals.netWorth - 2000))).toBeInTheDocument();
+      expect(screen.getByRole('link', { name: /Example Card/ })).toHaveAttribute(
+        'href',
+        '/transactions?bank=Example&account=1111',
+      );
+      expect(screen.getByText(/available limit/)).toBeInTheDocument();
+    } finally {
+      dues.current = { cards: [], total: 0, monthStart: '', isLoading: false };
+    }
+  });
+
+  it('points to the Bank Accounts page when no card is marked', () => {
+    at('/investments');
+    expect(screen.getByRole('link', { name: 'Bank Accounts' })).toHaveAttribute('href', '/bank-accounts');
   });
 });
 
