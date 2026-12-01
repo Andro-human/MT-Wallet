@@ -11,7 +11,7 @@ import { AppLayout } from '@/components/layout/AppLayout';
 import { useSyncRun, type SyncRunMessage, type SyncRunDetail } from '@/hooks/useSyncRuns';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
-import { formatINR } from '@/lib/formatCurrency';
+import { formatINR, formatMoney } from '@/lib/formatCurrency';
 import { AddTransactionDialog } from '@/components/transactions/AddTransactionDialog';
 import { useMarkAsNotTransaction } from '@/hooks/useReclassify';
 import {
@@ -145,8 +145,12 @@ function MessageCard({
                 "text-base font-bold amount",
                 detail.transaction.direction === 'debit' ? 'text-foreground' : 'text-gold'
               )}>
-                {detail.transaction.direction === 'debit' ? '−' : '+'}{formatINR(detail.transaction.amount)}
+                {detail.transaction.direction === 'debit' ? '−' : '+'}
+                {formatMoney(detail.transaction.amount, detail.transaction.currency)}
               </span>
+              {detail.transaction.amount_inr !== undefined && (
+                <span className="amount text-xs text-muted-foreground">{formatINR(detail.transaction.amount_inr)}</span>
+              )}
               {detail.transaction.merchant && (
                 <span className="text-sm text-muted-foreground truncate">
                   {detail.transaction.merchant}
@@ -253,7 +257,12 @@ function MessageCard({
                   </p>
                   <div className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
                     <span className="text-muted-foreground">Amount</span>
-                    <span className="text-foreground font-medium amount">{formatINR(detail.transaction.amount)}</span>
+                    <span className="text-foreground font-medium amount">
+                      {formatMoney(detail.transaction.amount, detail.transaction.currency)}
+                      {detail.transaction.amount_inr !== undefined && (
+                        <span className="text-muted-foreground font-normal"> · stored as {formatINR(detail.transaction.amount_inr)}</span>
+                      )}
+                    </span>
                     <span className="text-muted-foreground">Direction</span>
                     <span className={cn("font-medium", detail.transaction.direction === 'debit' ? 'text-foreground' : 'text-gold')}>
                       {detail.transaction.direction}
