@@ -4,7 +4,7 @@ import { format } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { useProfile } from './useProfile';
-import { latestSmsBalances, smsIsNewer, type SmsBalance, type SmsBalanceRow } from '@/lib/smsBalance';
+import { latestSmsBalances, smsIsNewer, type AccountAlias, type SmsBalance, type SmsBalanceRow } from '@/lib/smsBalance';
 import {
   computePortfolio,
   type AssetTxnType,
@@ -95,6 +95,7 @@ interface InvestmentData {
   fxRates: FxRateRow[];
   imports: StatementImportRow[];
   smsBalances: SmsBalanceRow[];
+  accountAliases: AccountAlias[];
 }
 
 /** The latest rate published on or before `date`, else the oldest one held. */
@@ -145,6 +146,19 @@ async function fetchSmsBalances(userId: string): Promise<SmsBalanceRow[]> {
       .order('transacted_at', { ascending: false })
       .limit(500);
     return error ? [] : ((data ?? []) as SmsBalanceRow[]);
+  } catch {
+    return [];
+  }
+}
+
+/** The Bank Accounts page's merges; empty rather than failing. */
+async function fetchAccountAliases(userId: string): Promise<AccountAlias[]> {
+  try {
+    const { data, error } = await db
+      .from('bank_account_aliases')
+      .select('source_bank_name, source_account_last4, target_bank_name, target_account_last4')
+      .eq('user_id', userId);
+    return error ? [] : ((data ?? []) as AccountAlias[]);
   } catch {
     return [];
   }
@@ -201,9 +215,9 @@ export function useInvestments() {
     queryKey: [KEY, user?.id],
     queryFn: async (): Promise<InvestmentData> => {
       if (!user) {
-        return { assets: [], transactions: [], observations: [], prices: [], fxRates: [], imports: [], smsBalances: [] };
+        return { assets: [], transactions: [], observations: [], prices: [], fxRates: [], imports: [], smsBalances: [], accountAliases: [] };
       }
-      const [assets, transactions, observations, prices, fxRates, imports, smsBalances] = await Promise.all([
+      const [assets, transactions, observations, prices, fxRates, imports, smsBalances, accountAliases] = await Promise.all([
         fetchAll<AssetRow>(() =>
           db
             .from('assets')
@@ -255,8 +269,9 @@ export function useInvestments() {
             .order('id', { ascending: true }),
         ),
         fetchSmsBalances(user.id),
+        fetchAccountAliases(user.id),
       ]);
-      return { assets, transactions, observations, prices, fxRates, imports, smsBalances };
+      return { assets, transactions, observations, prices, fxRates, imports, smsBalances, accountAliases };
     },
     enabled: !!user,
   });
@@ -281,6 +296,7 @@ export function useInvestments() {
     const smsByAsset = latestSmsBalances(
       data.assets.filter((a) => a.asset_class === 'bank'),
       data.smsBalances,
+      data.accountAliases,
     );
     const smsInUse = new Map<string, SmsBalance>();
     for (const [assetId, sms] of smsByAsset) {
