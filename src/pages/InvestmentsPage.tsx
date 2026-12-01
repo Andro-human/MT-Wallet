@@ -79,8 +79,17 @@ const TAX_LABEL: Record<string, string> = {
   TDS_TAX: 'TDS',
 };
 
-const typeLabel = (t: AssetTransactionRow) =>
-  (t.txn_type === 'tax' && t.raw_type && TAX_LABEL[t.raw_type]) || TYPE_LABEL[t.txn_type] || t.txn_type;
+const SHARE_LABEL: Record<string, string> = {
+  employee: 'your share',
+  employer: "employer's share",
+  pension: 'pension (EPS)',
+};
+
+const typeLabel = (t: AssetTransactionRow) => {
+  const base = (t.txn_type === 'tax' && t.raw_type && TAX_LABEL[t.raw_type]) || TYPE_LABEL[t.txn_type] || t.txn_type;
+  const share = t.source_kind === 'epf_passbook' && t.raw_type ? SHARE_LABEL[t.raw_type] : undefined;
+  return share ? `${base} · ${share}` : base;
+};
 
 const gainTone = (n: number | null) => (n !== null && n > 0 ? 'text-gold' : 'text-foreground');
 
@@ -212,6 +221,19 @@ function FundRow({
           </span>
         </div>
 
+        {h.kind === 'ledger' ? (
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
+            {h.invested !== null && <span className="amount">contributed {rupee(h.invested)}</span>}
+            {h.unrealisedGain !== null && (
+              <span className="amount">
+                interest <span className={gainTone(h.unrealisedGain)}>{signedRupee(h.unrealisedGain)}</span>
+              </span>
+            )}
+            {h.pension ? <span className="amount">pension {rupee(h.pension)}, not counted</span> : null}
+            {h.xirr !== null && <span className="amount">XIRR {xirrPercent(h.xirr)}</span>}
+            {h.valueDate && <span className="amount">as of {day(h.valueDate)}</span>}
+          </div>
+        ) : (
         <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
           <span className="amount">
             {held
@@ -253,6 +275,7 @@ function FundRow({
             <span className="amount">charges {formatINR(h.charges, true)}</span>
           )}
         </div>
+        )}
 
         {native && held && (
           <div className="mt-0.5 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
@@ -541,6 +564,15 @@ export default function InvestmentsPage() {
                       {c.key === 'fd' && (
                         <p className="mt-1 text-2xs text-muted-foreground">
                           Interest accrued to today from each deposit's terms, before TDS
+                        </p>
+                      )}
+                      {c.key === 'epf' && (
+                        <p className="mt-1 text-2xs text-muted-foreground">
+                          Passbook as of{' '}
+                          <span className="amount text-foreground">
+                            {c.holdingsAsOf ? day(c.holdingsAsOf) : 'unknown'}
+                          </span>
+                          {' · '}this year's interest is credited after 31 March · pension is shown, not counted
                         </p>
                       )}
                       {c.key === 'bank' && (
