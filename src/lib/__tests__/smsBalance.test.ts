@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bankKey, istDate, latestSmsBalances, sameBank, smsIsNewer, type SmsBalanceRow } from '../smsBalance';
+import { bankKey, istDate, istStamp, latestBalanceByKey, latestSmsBalances, sameBank, smsIsNewer, type SmsBalanceRow } from '../smsBalance';
 
 const row = (id: string, at: string, bank: string | null, last4: string | null, balance: number | string | null): SmsBalanceRow => ({
   id,
@@ -68,5 +68,27 @@ describe('SMS against a balance entered by hand', () => {
     expect(smsIsNewer(sms, { as_of: '2026-12-01', created_at: '2026-12-01T03:00:00Z' })).toBe(false);
     expect(smsIsNewer(sms, { as_of: '2026-11-30', created_at: '2026-11-30T09:00:00Z' })).toBe(false);
     expect(smsIsNewer(sms, { as_of: '2026-11-30', created_at: '2026-11-30T07:00:00Z' })).toBe(true);
+  });
+});
+
+describe('stated balance per account on the bank accounts page', () => {
+  it("keeps each account's newest stated figure, folding merged aliases into their account", () => {
+    const merged: Record<string, string> = { 'PNB Bank|1111': 'PNB|1111' };
+    const keyOf = (r: SmsBalanceRow) => merged[`${r.bank_name}|${r.account_last4}`] ?? `${r.bank_name}|${r.account_last4}`;
+    const out = latestBalanceByKey(
+      [
+        row('a', '2026-11-28T05:00:00Z', 'PNB', '1111', 40000),
+        row('b', '2026-11-30T05:00:00Z', 'PNB Bank', '1111', '41000.5'),
+        row('c', '2026-11-30T06:00:00Z', 'HSBC', '1111', 150000),
+        row('d', '2026-12-01T06:00:00Z', 'HSBC', '1111', null),
+      ],
+      keyOf,
+    );
+    expect(out.get('PNB|1111')).toEqual({ value: 41000.5, at: '2026-11-30T05:00:00Z' });
+    expect(out.get('HSBC|1111')).toEqual({ value: 150000, at: '2026-11-30T06:00:00Z' });
+  });
+
+  it('stamps the time in India', () => {
+    expect(istStamp('2026-12-01T17:20:00Z')).toBe('1 Dec, 22:50');
   });
 });

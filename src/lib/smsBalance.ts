@@ -49,6 +49,33 @@ export function sameBank(a: string | null | undefined, b: string | null | undefi
   return x === y || (Math.min(x.length, y.length) >= 3 && (x.startsWith(y) || y.startsWith(x)));
 }
 
+/** "1 Dec, 22:50" in India. */
+export const istStamp = (iso: string) =>
+  new Date(iso).toLocaleString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: 'numeric',
+    month: 'short',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+
+/** The newest stated balance per account key, newest rows first in `rows`. */
+export function latestBalanceByKey<K>(
+  rows: SmsBalanceRow[],
+  keyOf: (row: SmsBalanceRow) => K,
+): Map<K, { value: number; at: string }> {
+  const out = new Map<K, { value: number; at: string }>();
+  const newestFirst = [...rows].sort((a, b) => Date.parse(b.transacted_at) - Date.parse(a.transacted_at));
+  for (const row of newestFirst) {
+    const value = Number(row.available_balance);
+    if (row.available_balance === null || !Number.isFinite(value)) continue;
+    const key = keyOf(row);
+    if (!out.has(key)) out.set(key, { value, at: row.transacted_at });
+  }
+  return out;
+}
+
 export const istDate = (iso: string) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(iso));
 

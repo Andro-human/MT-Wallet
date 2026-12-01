@@ -21,7 +21,8 @@ import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { toTechnicalDisplay } from '@/lib/bankDisplay';
 import { useEntityTotals } from '@/hooks/useEntityTotals';
-import { formatINRCompact } from '@/lib/formatCurrency';
+import { formatINR, formatINRCompact } from '@/lib/formatCurrency';
+import { istStamp } from '@/lib/smsBalance';
 import { entityColor } from '@/lib/categoryColors';
 import {
   AlertDialog,
@@ -401,6 +402,13 @@ export default function BankAccountsPage() {
                     </span>
                   </span>
                 </div>
+
+                {account.available && (
+                  <p className="mt-0.5 text-2xs text-muted-foreground" title="From the bank's SMS: an account's balance, or a card's available limit">
+                    available <span className="amount text-foreground">{formatINR(account.available.value, true)}</span>
+                    <span className="amount"> · {istStamp(account.available.at)}</span>
+                  </p>
+                )}
 
                 {spent > 0 && (
                   <div className="mt-2 h-1 w-full rounded-full bg-muted/25 overflow-hidden">
