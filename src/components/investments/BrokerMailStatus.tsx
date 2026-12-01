@@ -33,6 +33,8 @@ function describe(row: BrokerMailRow): string {
     case 'unsupported_layout':
     case 'unsupported_day':
       return `${what} could not be imported: its figures did not pass the checks. Nothing was written.`;
+    case 'bse_order_truncated':
+      return `${what} has a BSE order number cut short that the imported Groww order history does not complete. Import the order history, then requeue it.`;
     case 'commission_out_of_range':
       return `${what}: the commission it implies is outside the expected range, so it was not recorded.`;
     case 'transient_error':
