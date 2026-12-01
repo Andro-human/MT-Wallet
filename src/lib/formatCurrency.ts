@@ -55,3 +55,13 @@ export function formatINRCompact(amount: number, maxPrecision: number = 2): stri
   
   return formatINR(amount);
 }
+
+/** Rupees in Indian grouping; any other currency in its own symbol, e.g. $212.20. */
+export function formatMoney(amount: number, currency: string | null | undefined): string {
+  if (!currency || currency.toUpperCase() === 'INR') return formatINR(amount);
+  try {
+    return new Intl.NumberFormat('en-US', { style: 'currency', currency: currency.toUpperCase() }).format(amount);
+  } catch {
+    return `${currency.toUpperCase()} ${amount.toFixed(2)}`;
+  }
+}
