@@ -23,16 +23,22 @@ export interface BrokerMailView {
   /** The last time the backend listed the label without error. */
   lastSweep: string | null;
   sweepError: string | null;
+  /** The end of the last run, successful or not. */
+  lastRunAt: string | null;
   lastProcessed: BrokerMailRow | null;
   attention: BrokerMailRow[];
   pendingCount: number;
 }
 
-export function useBrokerMail() {
+const FAST_REFRESH_MS = 5_000;
+
+/** `checking`: a check was just asked for, so refresh quickly until it finishes. */
+export function useBrokerMail(checking = false) {
   const { user } = useAuth();
   return useQuery({
     queryKey: [KEY, user?.id],
     enabled: !!user,
+    refetchInterval: (query) => (checking || (query.state.data?.pendingCount ?? 0) > 0 ? FAST_REFRESH_MS : false),
     queryFn: async (): Promise<BrokerMailView> => {
       const columns = 'id, kind, status, code, internal_date, updated_at, payload';
       const [status, processed, attention, pending] = await Promise.all([
@@ -63,6 +69,7 @@ export function useBrokerMail() {
       return {
         lastSweep: s?.last_success_at ?? null,
         sweepError: errorIsNewer ? s.last_error : null,
+        lastRunAt: errorIsNewer ? s.last_error_at : (s?.last_success_at ?? null),
         lastProcessed: processed.data?.[0] ?? null,
         attention: attention.data ?? [],
         pendingCount: pending.count ?? 0,
@@ -71,20 +78,58 @@ export function useBrokerMail() {
   });
 }
 
+interface BackendReply {
+  ok: boolean;
+  code?: string;
+  started?: boolean;
+  error?: string;
+}
+
+async function post(apiKey: string | null | undefined, path: string, body: unknown): Promise<BackendReply> {
+  if (!BACKEND_URL) throw new Error('VITE_BACKEND_URL is not configured');
+  if (!apiKey) throw new Error('Missing API key. Set one in Settings.');
+  const res = await fetch(`${BACKEND_URL}/api/investments/broker-mail/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+    body: JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => ({}));
+  return { ok: res.ok && !!json.success, code: json.code, started: json.started, error: json.error };
+}
+
 export function usePickBrokerMailStock() {
   const { data: profile } = useProfile();
   const queryClient = useQueryClient();
   return useMutation<void, Error, { queueId: string; identityKey: string }>({
     mutationFn: async ({ queueId, identityKey }) => {
-      if (!BACKEND_URL) throw new Error('VITE_BACKEND_URL is not configured');
-      if (!profile?.api_key) throw new Error('Missing API key. Set one in Settings.');
-      const res = await fetch(`${BACKEND_URL}/api/investments/broker-mail/identity`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-api-key': profile.api_key },
-        body: JSON.stringify({ queue_id: queueId, identity_key: identityKey }),
-      });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok || !json.success) throw new Error(json.error ?? 'Could not save that.');
+      const reply = await post(profile?.api_key, 'identity', { queue_id: queueId, identity_key: identityKey });
+      if (!reply.ok) throw new Error(reply.error ?? 'Could not save that.');
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [KEY] }),
+  });
+}
+
+/** Asks the backend to read Gmail now. A check already running counts as started. */
+export function useCheckBrokerMailNow() {
+  const { data: profile } = useProfile();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, void>({
+    mutationFn: async () => {
+      const reply = await post(profile?.api_key, 'run', {});
+      if (!reply.ok && reply.code !== 'busy') throw new Error(reply.error ?? 'Could not start a check.');
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: [KEY] }),
+  });
+}
+
+/** Sets one failed email back to pending and starts a check. */
+export function useRetryBrokerMail() {
+  const { data: profile } = useProfile();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, { queueId: string }>({
+    mutationFn: async ({ queueId }) => {
+      const reply = await post(profile?.api_key, 'retry', { queue_id: queueId });
+      if (!reply.ok) throw new Error(reply.error ?? 'Could not retry that email.');
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [KEY] }),
   });
