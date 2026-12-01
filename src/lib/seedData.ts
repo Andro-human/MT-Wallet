@@ -24,33 +24,33 @@ const sampleTransactions: SampleTransaction[] = [
   // Food & Dining
   { merchant: 'Swiggy', merchant_normalized: 'swiggy', amount: 458, direction: 'debit', payment_method: 'UPI', account_last4: '1234', bank_name: 'HDFC', categorySlug: 'food', daysAgo: 0, hoursAgo: 2, raw_sms: 'INR 458.00 debited from A/c X1234 on 01-Feb via UPI-Swiggy' },
   { merchant: 'Zomato', merchant_normalized: 'zomato', amount: 675, direction: 'debit', payment_method: 'UPI', account_last4: '1234', bank_name: 'HDFC', categorySlug: 'food', daysAgo: 1, raw_sms: 'INR 675.00 debited from A/c X1234 via UPI-Zomato' },
-  { merchant: 'Starbucks', merchant_normalized: 'starbucks', amount: 520, direction: 'debit', payment_method: 'Card', account_last4: '4521', bank_name: 'ICICI', categorySlug: 'food', daysAgo: 3 },
+  { merchant: 'Starbucks', merchant_normalized: 'starbucks', amount: 520, direction: 'debit', payment_method: 'Card', account_last4: '4321', bank_name: 'ICICI', categorySlug: 'food', daysAgo: 3 },
   { merchant: 'McDonalds', merchant_normalized: 'mcdonalds', amount: 389, direction: 'debit', payment_method: 'UPI', account_last4: '1234', bank_name: 'HDFC', categorySlug: 'food', daysAgo: 5 },
-  { merchant: 'Dominos Pizza', merchant_normalized: 'dominos', amount: 899, direction: 'debit', payment_method: 'Card', account_last4: '4521', bank_name: 'ICICI', categorySlug: 'food', daysAgo: 8 },
+  { merchant: 'Dominos Pizza', merchant_normalized: 'dominos', amount: 899, direction: 'debit', payment_method: 'Card', account_last4: '4321', bank_name: 'ICICI', categorySlug: 'food', daysAgo: 8 },
   { merchant: 'Swiggy', merchant_normalized: 'swiggy', amount: 342, direction: 'debit', payment_method: 'UPI', account_last4: '1234', bank_name: 'HDFC', categorySlug: 'food', daysAgo: 12 },
   
   // Transport
   { merchant: 'Uber', merchant_normalized: 'uber', amount: 287, direction: 'debit', payment_method: 'UPI', account_last4: '1234', bank_name: 'HDFC', categorySlug: 'transport', daysAgo: 0, hoursAgo: 5, raw_sms: 'Rs 287 paid to Uber via UPI' },
   { merchant: 'Ola Cabs', merchant_normalized: 'ola', amount: 445, direction: 'debit', payment_method: 'Wallet', account_last4: '1234', bank_name: 'HDFC', categorySlug: 'transport', daysAgo: 2 },
-  { merchant: 'IOCL Petrol', merchant_normalized: 'iocl', amount: 2500, direction: 'debit', payment_method: 'Card', account_last4: '4521', bank_name: 'ICICI', categorySlug: 'transport', daysAgo: 7 },
+  { merchant: 'IOCL Petrol', merchant_normalized: 'iocl', amount: 2500, direction: 'debit', payment_method: 'Card', account_last4: '4321', bank_name: 'ICICI', categorySlug: 'transport', daysAgo: 7 },
   { merchant: 'Uber', merchant_normalized: 'uber', amount: 198, direction: 'debit', payment_method: 'UPI', account_last4: '1234', bank_name: 'HDFC', categorySlug: 'transport', daysAgo: 10 },
   { merchant: 'Rapido', merchant_normalized: 'rapido', amount: 89, direction: 'debit', payment_method: 'UPI', account_last4: '1234', bank_name: 'HDFC', categorySlug: 'transport', daysAgo: 15 },
   
   // Shopping
-  { merchant: 'Amazon', merchant_normalized: 'amazon', amount: 4599, direction: 'debit', payment_method: 'Card', account_last4: '4521', bank_name: 'ICICI', categorySlug: 'shopping', daysAgo: 1, raw_sms: 'Your ICICI Card X4521 used for Rs 4599 at Amazon.in' },
+  { merchant: 'Amazon', merchant_normalized: 'amazon', amount: 4599, direction: 'debit', payment_method: 'Card', account_last4: '4321', bank_name: 'ICICI', categorySlug: 'shopping', daysAgo: 1, raw_sms: 'Your ICICI Card X4321 used for Rs 4599 at Amazon.in' },
   { merchant: 'Flipkart', merchant_normalized: 'flipkart', amount: 1299, direction: 'debit', payment_method: 'UPI', account_last4: '1234', bank_name: 'HDFC', categorySlug: 'shopping', daysAgo: 4 },
-  { merchant: 'Myntra', merchant_normalized: 'myntra', amount: 2450, direction: 'debit', payment_method: 'Card', account_last4: '4521', bank_name: 'ICICI', categorySlug: 'shopping', daysAgo: 9 },
-  { merchant: 'Amazon', merchant_normalized: 'amazon', amount: 899, direction: 'debit', payment_method: 'Card', account_last4: '4521', bank_name: 'ICICI', categorySlug: 'shopping', daysAgo: 14 },
+  { merchant: 'Myntra', merchant_normalized: 'myntra', amount: 2450, direction: 'debit', payment_method: 'Card', account_last4: '4321', bank_name: 'ICICI', categorySlug: 'shopping', daysAgo: 9 },
+  { merchant: 'Amazon', merchant_normalized: 'amazon', amount: 899, direction: 'debit', payment_method: 'Card', account_last4: '4321', bank_name: 'ICICI', categorySlug: 'shopping', daysAgo: 14 },
   
   // Bills & Utilities
   { merchant: 'Airtel', merchant_normalized: 'airtel', amount: 699, direction: 'debit', payment_method: 'Auto-debit', account_last4: '1234', bank_name: 'HDFC', categorySlug: 'bills', daysAgo: 5 },
-  { merchant: 'Netflix', merchant_normalized: 'netflix', amount: 649, direction: 'debit', payment_method: 'Card', account_last4: '4521', bank_name: 'ICICI', categorySlug: 'entertainment', daysAgo: 6 },
+  { merchant: 'Netflix', merchant_normalized: 'netflix', amount: 649, direction: 'debit', payment_method: 'Card', account_last4: '4321', bank_name: 'ICICI', categorySlug: 'entertainment', daysAgo: 6 },
   { merchant: 'Electricity Bill', merchant_normalized: 'electricity', amount: 2340, direction: 'debit', payment_method: 'UPI', account_last4: '1234', bank_name: 'HDFC', categorySlug: 'bills', daysAgo: 12 },
   { merchant: 'Jio Fiber', merchant_normalized: 'jio', amount: 999, direction: 'debit', payment_method: 'Auto-debit', account_last4: '1234', bank_name: 'HDFC', categorySlug: 'bills', daysAgo: 18 },
   
   // Entertainment
-  { merchant: 'PVR Cinemas', merchant_normalized: 'pvr', amount: 780, direction: 'debit', payment_method: 'Card', account_last4: '4521', bank_name: 'ICICI', categorySlug: 'entertainment', daysAgo: 2 },
-  { merchant: 'Spotify', merchant_normalized: 'spotify', amount: 119, direction: 'debit', payment_method: 'Card', account_last4: '4521', bank_name: 'ICICI', categorySlug: 'entertainment', daysAgo: 11 },
+  { merchant: 'PVR Cinemas', merchant_normalized: 'pvr', amount: 780, direction: 'debit', payment_method: 'Card', account_last4: '4321', bank_name: 'ICICI', categorySlug: 'entertainment', daysAgo: 2 },
+  { merchant: 'Spotify', merchant_normalized: 'spotify', amount: 119, direction: 'debit', payment_method: 'Card', account_last4: '4321', bank_name: 'ICICI', categorySlug: 'entertainment', daysAgo: 11 },
   
   // Health
   { merchant: 'Apollo Pharmacy', merchant_normalized: 'apollo', amount: 1250, direction: 'debit', payment_method: 'UPI', account_last4: '1234', bank_name: 'HDFC', categorySlug: 'health', daysAgo: 4 },
