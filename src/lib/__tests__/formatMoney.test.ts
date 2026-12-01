@@ -8,8 +8,8 @@ describe('formatMoney', () => {
   });
 
   it('shows other currencies in their own symbol', () => {
-    expect(formatMoney(212.2, 'USD')).toBe('$212.20');
-    expect(formatMoney(212.2, 'usd')).toBe('$212.20');
+    expect(formatMoney(45.5, 'USD')).toBe('$45.50');
+    expect(formatMoney(45.5, 'usd')).toBe('$45.50');
   });
 
   it('falls back to the code for a currency Intl does not know', () => {
