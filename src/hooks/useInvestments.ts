@@ -13,6 +13,7 @@ import {
   totalsOf,
   type PortfolioTotals,
 } from '@/lib/investmentMath';
+import { portfolioHistory, type FxPoint, type HistoryMonth, type MonthPrice } from '@/lib/investmentHistory';
 
 const KEY = 'investments';
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
@@ -224,10 +225,25 @@ const CLASSES: { key: AssetClassKey; label: string; sources: string[] }[] = [
   { key: 'bank', label: 'Bank balances', sources: [] },
 ];
 
-export function useInvestments() {
+const toLedgerTxns = (rows: AssetTransactionRow[]): LedgerTxn[] =>
+  rows.map((t) => ({
+    id: t.id,
+    assetId: t.asset_id,
+    accountRef: t.account_ref,
+    date: t.txn_date,
+    type: t.txn_type,
+    rawType: t.raw_type,
+    units: t.units,
+    price: t.price,
+    amount: t.amount,
+    currency: t.currency,
+    amountInr: t.amount_inr,
+  }));
+
+function useInvestmentData() {
   const { user } = useAuth();
 
-  const query = useQuery({
+  return useQuery({
     queryKey: [KEY, user?.id],
     queryFn: async (): Promise<InvestmentData> => {
       if (!user) {
@@ -300,24 +316,16 @@ export function useInvestments() {
     },
     enabled: !!user,
   });
+}
+
+export function useInvestments() {
+  const query = useInvestmentData();
 
   const view = useMemo((): InvestmentsView | null => {
     const data = query.data;
     if (!data) return null;
 
-    const ledgerTxns: LedgerTxn[] = data.transactions.map((t) => ({
-      id: t.id,
-      assetId: t.asset_id,
-      accountRef: t.account_ref,
-      date: t.txn_date,
-      type: t.txn_type,
-      rawType: t.raw_type,
-      units: t.units,
-      price: t.price,
-      amount: t.amount,
-      currency: t.currency,
-      amountInr: t.amount_inr,
-    }));
+    const ledgerTxns = toLedgerTxns(data.transactions);
     const smsByAsset = latestSmsBalances(
       data.assets.filter((a) => a.asset_class === 'bank'),
       data.smsBalances,
@@ -458,6 +466,73 @@ export function useInvestments() {
     error: query.error,
     refetch: query.refetch,
   };
+}
+
+interface HistoryData {
+  monthPrices: MonthPrice[];
+  fx: FxPoint[];
+}
+
+// Keyed on the query results' identities, so each level of the pages reuses one computation.
+const historyCache = new WeakMap<InvestmentData, WeakMap<HistoryData, HistoryMonth[]>>();
+
+/** The portfolio at every past month-end, for the growth charts. Loads after the page. */
+export function useInvestmentHistory() {
+  const { user } = useAuth();
+  const base = useInvestmentData();
+  const extra = useQuery({
+    queryKey: [KEY, 'history', user?.id],
+    queryFn: async (): Promise<HistoryData> => {
+      const [prices, rates] = await Promise.all([
+        fetchAll<{ asset_id: string; month: string; price_date: string; price: number; currency: string }>(() =>
+          db
+            .from('asset_month_end_prices')
+            .select('asset_id, month, price_date, price, currency')
+            .order('asset_id', { ascending: true })
+            .order('month', { ascending: true }),
+        ),
+        fetchAll<FxRateRow>(() =>
+          db
+            .from('fx_rates')
+            .select('currency, rate_date, inr_per_unit')
+            .order('currency', { ascending: true })
+            .order('rate_date', { ascending: true }),
+        ),
+      ]);
+      return {
+        monthPrices: prices.map((p) => ({ assetId: p.asset_id, month: p.month, date: p.price_date, price: p.price, currency: p.currency })),
+        fx: rates.map((r) => ({ currency: r.currency, date: r.rate_date, inrPerUnit: r.inr_per_unit })),
+      };
+    },
+    enabled: !!user && !!base.data,
+  });
+
+  const history = useMemo((): HistoryMonth[] | null => {
+    const data = base.data;
+    const more = extra.data;
+    if (!data || !more) return null;
+    const cached = historyCache.get(data)?.get(more);
+    if (cached) return cached;
+    const today = format(new Date(), 'yyyy-MM-dd');
+    const [y, m] = today.split('-').map(Number);
+    const lastMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+    const computed = portfolioHistory({
+      assets: data.assets.map((a) => ({ id: a.id, assetClass: a.asset_class, terms: a.terms })),
+      transactions: toLedgerTxns(data.transactions),
+      observations: data.observations
+        .filter((o) => o.source_kind !== 'sms')
+        .map((o) => ({ assetId: o.asset_id, accountRef: o.account_ref, asOf: o.as_of, units: o.units, value: o.value })),
+      monthPrices: more.monthPrices,
+      fx: more.fx,
+      lastMonth,
+    });
+    const inner = historyCache.get(data) ?? new WeakMap<HistoryData, HistoryMonth[]>();
+    inner.set(more, computed);
+    historyCache.set(data, inner);
+    return computed;
+  }, [base.data, extra.data]);
+
+  return { history, isLoading: base.isLoading || extra.isLoading, isError: extra.isError };
 }
 
 export interface ImportRefusal {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { format } from 'date-fns';
@@ -7,7 +7,11 @@ import { BalanceRow, FdRow } from '@/components/investments/ManualHoldingRows';
 import { useInvestmentActions } from '@/components/investments/investmentActions';
 import { BackLink, HoldingRow, ReturnsStrip, Stat, statFigure } from '@/components/investments/HoldingParts';
 import { HOLDING_NOUN, PRICED, day, plural, rupee } from '@/components/investments/format';
-import { useInvestments, type AssetClassView } from '@/hooks/useInvestments';
+import { useInvestmentHistory, useInvestments, type AssetClassView } from '@/hooks/useInvestments';
+import { GrowthChart } from '@/components/investments/GrowthChart';
+import { leftOutCount, seriesOf } from '@/lib/investmentHistory';
+import { withinPeriod } from '@/lib/chartPeriod';
+import { useChartPrefs } from '@/hooks/useChartPrefs';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 
@@ -55,6 +59,16 @@ export default function InvestmentClassPage() {
   const today = format(new Date(), 'yyyy-MM-dd');
 
   const c = view?.classes.find((x) => x.slug === classSlug);
+  const { history, isLoading: historyLoading } = useInvestmentHistory();
+  const prefs = useChartPrefs();
+  const members = useMemo(() => new Set(c?.holdings.map((h) => h.assetId) ?? []), [c]);
+  const growth = useMemo(
+    () =>
+      history && view && c && c.key !== 'bank'
+        ? seriesOf(history, (h) => members.has(h.assetId), { date: today, holdings: view.holdings })
+        : [],
+    [history, view, c, members, today],
+  );
 
   if (isLoading) {
     return (
@@ -131,6 +145,25 @@ export default function InvestmentClassPage() {
       <p className="mb-6 text-2xs text-muted-foreground">
         <ClassNote c={c} />
       </p>
+
+      {c.key !== 'bank' && (
+        <GrowthChart
+          points={withinPeriod(growth, prefs.period, today)}
+          loading={historyLoading}
+          controls={{
+            period: prefs.period,
+            onPeriod: prefs.setPeriod,
+            isDefault: prefs.isDefault(false),
+            onMakeDefault: () => prefs.saveDefault(false),
+            saving: prefs.saving,
+          }}
+          note={
+            leftOutCount(c.holdings, () => true) > 0
+              ? `${plural(leftOutCount(c.holdings, () => true), noun.held)} with incomplete history or a balance alone left out of both lines.`
+              : undefined
+          }
+        />
+      )}
 
       <section>
         {rows.map((h, i) => {

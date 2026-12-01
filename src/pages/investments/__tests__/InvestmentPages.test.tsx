@@ -6,6 +6,7 @@ import { computePortfolio, totalsOf } from '@/lib/investmentMath';
 import type { AssetClassView, AssetRow, AssetTransactionRow, FundHolding, InvestmentsView } from '@/hooks/useInvestments';
 import InvestmentsLayout from '@/components/investments/InvestmentsLayout';
 import { rupee } from '@/components/investments/format';
+import { portfolioHistory, type HistoryMonth } from '@/lib/investmentHistory';
 import NetWorthPage from '../NetWorthPage';
 import InvestmentClassPage from '../InvestmentClassPage';
 import InvestmentAssetPage from '../InvestmentAssetPage';
@@ -97,9 +98,34 @@ vi.mock('@/hooks/useInvestments', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/hooks/useInvestments')>()),
   useInvestments: () => ({ view, isLoading: false, isError: false, error: null, refetch: vi.fn() }),
   useRefreshPrices: () => ({ mutate: vi.fn(), isPending: false }),
+  useInvestmentHistory: () => historyState.current,
+}));
+globalThis.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+} as unknown as typeof ResizeObserver;
+
+const historyState = vi.hoisted(() => ({
+  current: { history: null as HistoryMonth[] | null, isLoading: true, isError: false },
 }));
 const dues = vi.hoisted(() => ({ current: { cards: [] as unknown[], total: 0, monthStart: '', isLoading: false } }));
-vi.mock('@/hooks/useCardDues', () => ({ useCardDues: () => dues.current }));
+vi.mock('@/hooks/useCardDues', () => ({
+  useCardDues: () => dues.current,
+  useCardDuesHistory: () => ({ byMonth: new Map(), hasCards: false, isLoading: false }),
+}));
+vi.mock('@/hooks/useChartPrefs', () => ({
+  useChartPrefs: () => ({
+    period: 'ALL',
+    view: 'investments',
+    setPeriod: vi.fn(),
+    setView: vi.fn(),
+    isDefault: () => true,
+    saveDefault: vi.fn(),
+    saving: false,
+    saveError: null,
+  }),
+}));
 vi.mock('@/components/investments/BrokerMailStatus', () => ({ BrokerMailStatus: () => null }));
 vi.mock('@/components/investments/ImportStatementDialog', () => ({ ImportStatementDialog: () => null }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
@@ -200,6 +226,28 @@ describe('instrument page', () => {
     expect(screen.getByText('1–25 of 30')).toBeInTheDocument();
     fireEvent.click(screen.getByText('Older →'));
     expect(screen.getByText('26–30 of 30')).toBeInTheDocument();
+  });
+
+  it('draws its growth once the history has loaded', () => {
+    historyState.current = {
+      history: portfolioHistory({
+        assets: [{ id: 'fund-a', assetClass: 'mutual_fund' }],
+        transactions: buys.map((t) => ({ id: t.id, assetId: t.asset_id, accountRef: t.account_ref, date: t.txn_date, type: t.txn_type, units: t.units, amount: t.amount })),
+        observations: [],
+        monthPrices: [{ assetId: 'fund-a', month: '2026-06', date: '2026-06-30', price: 104, currency: 'INR' }],
+        fx: [],
+        lastMonth: '2026-11',
+      }),
+      isLoading: false,
+      isError: false,
+    };
+    try {
+      at('/investments/mutual-funds/fund-a');
+      expect(screen.getByRole('region', { name: /Current value against invested value/ })).toBeInTheDocument();
+      expect(screen.getByText(/drawn at its invested value/)).toBeInTheDocument();
+    } finally {
+      historyState.current = { history: null, isLoading: true, isError: false };
+    }
   });
 
   it('says so for an asset id that does not exist', () => {

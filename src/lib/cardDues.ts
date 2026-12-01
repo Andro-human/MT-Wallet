@@ -18,6 +18,7 @@ export interface CardTxn {
   direction: string | null;
   bank_name: string | null;
   account_last4: string | null;
+  transacted_at?: string;
 }
 
 export interface CardDue<A extends CardAccount = CardAccount> {
@@ -55,4 +56,25 @@ export function cardDues<A extends CardAccount>(
   }
   dues.sort((a, b) => b.spent - a.spent);
   return { cards: dues, total: dues.reduce((s, d) => s + d.spent, 0) };
+}
+
+/** yyyy-MM of an instant, in IST. */
+export const istMonth = (iso: string) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit' }).format(new Date(iso));
+
+/** Each IST month's total card dues, by the same rule as the current month's. */
+export function cardDuesByMonth<A extends CardAccount>(
+  cards: A[],
+  txns: CardTxn[],
+  ctx: Parameters<typeof cardDues>[2],
+): Map<string, number> {
+  const byMonth = new Map<string, CardTxn[]>();
+  for (const t of txns) {
+    if (!t.transacted_at) continue;
+    const month = istMonth(t.transacted_at);
+    const list = byMonth.get(month) ?? [];
+    list.push(t);
+    byMonth.set(month, list);
+  }
+  return new Map([...byMonth].map(([month, list]) => [month, cardDues(cards, list, ctx).total]));
 }
