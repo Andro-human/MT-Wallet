@@ -8,8 +8,8 @@ const ROWS: SliceRow[] = [
   ...['2026-08','2026-07','2026-06','2026-05','2026-04','2026-03','2026-02','2026-01','2025-12']
     .map((m) => row(m, 'Eating out & delivery', 10000)),
   row('2026-08', 'PC build', 40331),
-  row('2026-07', 'Meghalaya trip', 19795),
-  row('2026-06', 'Meghalaya trip', 17571),
+  row('2026-07', 'Hill trip', 19795),
+  row('2026-06', 'Hill trip', 17571),
   row('2026-07', 'Metro commute', 268),
 ];
 const TOTALS = new Map(
@@ -76,9 +76,9 @@ describe('monthOutliers', () => {
   });
 
   it('dismissing one month does not dismiss the same label elsewhere', () => {
-    const out = monthOutliers(ROWS, TOTALS, new Set(['2026-07|Meghalaya trip']), null);
+    const out = monthOutliers(ROWS, TOTALS, new Set(['2026-07|Hill trip']), null);
     expect(out.find((m) => m.month === '2026-07')!.outliers).toEqual([]);
-    expect(out.find((m) => m.month === '2026-06')!.outliers.map((o) => o.label)).toEqual(['Meghalaya trip']);
+    expect(out.find((m) => m.month === '2026-06')!.outliers.map((o) => o.label)).toEqual(['Hill trip']);
   });
 
   it('the current budget is drawn on every month, including ones before it existed', () => {
@@ -113,12 +113,12 @@ describe('monthOutliers', () => {
 });
 
 describe('dismissing a label everywhere', () => {
-  const everywhere = new Set([`${EVERY_MONTH}|Meghalaya trip`]);
+  const everywhere = new Set([`${EVERY_MONTH}|Hill trip`]);
 
   it('clears the label from every month at once, not just the one tapped', () => {
     const out = monthOutliers(ROWS, TOTALS, everywhere, null);
     const labels = out.flatMap((m) => m.outliers.map((o) => o.label));
-    expect(labels).not.toContain('Meghalaya trip');
+    expect(labels).not.toContain('Hill trip');
   });
 
   it('returns the amount to each month\'s baseline rather than dropping it', () => {
