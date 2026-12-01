@@ -36,6 +36,7 @@ const KIND_LABEL: Record<string, string> = {
   indmoney_trades: 'INDmoney US trades',
   indmoney_holdings: 'INDmoney US holdings',
   groww_contract_note: 'Groww contract note',
+  epf_passbook: 'EPF passbook',
 };
 
 const describeStatement = (s: ImportPreview['statement']) => {
@@ -149,7 +150,7 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
           <DialogDescription>
             {preview
               ? `${describeStatement(preview.statement)} Check it, then confirm.`
-              : 'A detailed CAMS + KFintech statement or a Groww contract note (PDF), a Groww stock order history or holdings file, or an INDmoney trades or holdings report (.xlsx).'}
+              : 'A detailed CAMS + KFintech statement, a Groww contract note or an EPF passbook (PDF), a Groww stock order history or holdings file, or an INDmoney trades or holdings report (.xlsx).'}
           </DialogDescription>
         </DialogHeader>
 
@@ -193,7 +194,8 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
               />
               <p className="text-2xs text-muted-foreground">
                 The one you chose when requesting the statement; a Groww contract note uses your
-                PAN. Used to read the file and never stored. Spreadsheets need none.
+                PAN, and an EPF passbook the password EPFO set for it. Used to read the file and
+                never stored. Spreadsheets need none.
               </p>
             </div>
 
@@ -253,7 +255,11 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
                         ? `${preview.statement.kind === 'cas_detailed' ? 'folio' : 'account'} ${f.account_ref}`
                         : ''}
                     </span>
-                    {f.reconciled === null ? (
+                    {preview.statement.kind === 'epf_passbook' ? (
+                      <span className="text-muted-foreground shrink-0 text-right">
+                        every year matches its printed totals and today's balance
+                      </span>
+                    ) : f.reconciled === null ? (
                       <span
                         className={cn(
                           'amount shrink-0',

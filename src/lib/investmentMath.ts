@@ -137,6 +137,8 @@ export interface Holding {
   fd: FdHoldingFigures | null;
   /** EPF pension (EPS) contributions, outside value. Null for other classes. */
   pension: number | null;
+  /** A ledger's rows up to its latest balance entry do not add up to that balance. */
+  balanceMismatch: boolean;
   units: number;
   /** FIFO cost of the units still held, in rupees. Null when history is incomplete. */
   invested: number | null;
@@ -589,6 +591,7 @@ export function computeHolding(
     isCash: false,
     fd: null,
     pension: null,
+    balanceMismatch: false,
     units: unitsNumber(unitsScaled),
     invested: incomplete ? null : rupees(invested),
     value: valuePaise === null ? null : rupees(valuePaise),
@@ -620,6 +623,7 @@ function blankHolding(assetId: string, kind: ValuationKind): Holding {
     isCash: kind === 'cash',
     fd: null,
     pension: null,
+    balanceMismatch: false,
     units: 0,
     invested: null,
     value: null,
@@ -828,10 +832,17 @@ export function computeLedgerHolding(
   }
   const observedAsOf = observations.reduce((d, o) => (o.asOf > d ? o.asOf : d), '');
   const valueDate = observedAsOf > lastDate ? observedAsOf : lastDate;
+  const observed = latestObservedValue(observations);
+  const balanceAtObservation = observed
+    ? own.reduce((s, t) => (t.date <= observed.asOf ? s + rupeeAmount(t) : s), 0n)
+    : null;
+  const balanceMismatch =
+    observed !== null && balanceAtObservation !== null && abs(balanceAtObservation - observed.paise) > 100n;
 
   return withXirr({
     ...base,
     pension,
+    balanceMismatch,
     held: balance > 0n,
     valueDate,
     value: rupees(balance),
