@@ -6,9 +6,10 @@ import { BrokerMailStatus } from '@/components/investments/BrokerMailStatus';
 import { BalanceRow } from '@/components/investments/ManualHoldingRows';
 import { InvestmentToolbar } from '@/components/investments/InvestmentsLayout';
 import { useInvestmentActions } from '@/components/investments/investmentActions';
-import { ReturnsStrip } from '@/components/investments/HoldingParts';
-import { HOLDING_NOUN, gainTone, percent, plural, rupee, signedRupee, xirrPercent } from '@/components/investments/format';
-import { useInvestments, type AssetClassView } from '@/hooks/useInvestments';
+import { DayAmount, ReturnsStrip } from '@/components/investments/HoldingParts';
+import { HOLDING_NOUN, gainTone, percent, plural, rupee, signedRupee, since, xirrPercent } from '@/components/investments/format';
+import { CLASS_SLUG, useInvestments, type AssetClassKey, type AssetClassView, type FundHolding } from '@/hooks/useInvestments';
+import { topMovers } from '@/lib/investmentMath';
 import { PALETTE } from '@/lib/categoryColors';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -47,6 +48,11 @@ function ClassRow({ c, index, maxValue }: { c: AssetClassView; index: number; ma
             </span>
           )}
           {t.xirr !== null && t.invested > 0 && <span className="amount">XIRR {xirrPercent(t.xirr)}</span>}
+          {t.dayChange && (
+            <span className="amount">
+              1D <DayAmount change={t.dayChange} />
+            </span>
+          )}
         </div>
         <div className="mt-2 h-1.5 w-full rounded-full bg-muted/20 overflow-hidden">
           <motion.div
@@ -59,6 +65,30 @@ function ClassRow({ c, index, maxValue }: { c: AssetClassView; index: number; ma
         </div>
       </Link>
     </motion.div>
+  );
+}
+
+function MoverList({ title, rows }: { title: string; rows: FundHolding[] }) {
+  return (
+    <div>
+      <h3 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground border-b border-border/60 pb-1.5">
+        {title}
+      </h3>
+      {rows.length === 0 ? (
+        <p className="py-2 text-xs text-muted-foreground">None since the last prices</p>
+      ) : (
+        rows.map((h) => (
+          <Link
+            key={h.assetId}
+            to={`/investments/${CLASS_SLUG[h.asset.asset_class as AssetClassKey]}/${h.assetId}`}
+            className="group flex items-baseline justify-between gap-3 py-2 border-b border-border/30 last:border-b-0"
+          >
+            <span className="text-sm truncate group-hover:text-primary transition-colors">{h.asset.name}</span>
+            {h.dayChange && <DayAmount change={h.dayChange} className="amount text-xs shrink-0" />}
+          </Link>
+        ))
+      )}
+    </div>
   );
 }
 
@@ -76,6 +106,8 @@ export default function NetWorthPage() {
   const maxClassValue = investmentClasses.reduce((m, c) => Math.max(m, c.value), 0);
   const bankRows = bank?.holdings ?? [];
   const maxBank = bankRows.reduce((m, h) => Math.max(m, h.value ?? 0), 0);
+  const movers = topMovers(holdings);
+  const today1D = totals?.dayChange ?? null;
 
   return (
     <>
@@ -177,6 +209,25 @@ export default function NetWorthPage() {
                 </p>
               )}
             </div>
+          )}
+
+          {!isLoading && today1D && (
+            <section className="mb-10">
+              <div className="flex items-baseline justify-between gap-3 border-b border-border/60 pb-1.5">
+                <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground">Today</h2>
+                <span className="text-2xs font-mono text-muted-foreground">{since(today1D.since)}</span>
+              </div>
+              <p className="mt-3 text-2xl font-semibold currency-display">
+                <DayAmount change={today1D} />
+              </p>
+              <p className="mt-0.5 text-2xs text-muted-foreground">
+                1D returns on investments: each holding's move since its previous price
+              </p>
+              <div className="mt-5 grid gap-6 sm:grid-cols-2">
+                <MoverList title="Top gainers" rows={movers.gainers} />
+                <MoverList title="Top losers" rows={movers.losers} />
+              </div>
+            </section>
           )}
 
           {isLoading ? (

@@ -122,6 +122,19 @@ export interface FdHoldingFigures extends FdFigures {
   closedOn: string | null;
 }
 
+/** The move since the asset's previous price date. */
+export interface DayChange {
+  /** Rupees. */
+  amount: number;
+  /** Rupees the move is measured against: the value at the previous price plus money put in since. */
+  base: number;
+  /** yyyy-MM-dd of the previous price; for a total, the earliest among its holdings. */
+  since: string;
+}
+
+/** Wider gaps between prices (or from the latest price to today) are not a day's move. */
+export const DAY_CHANGE_MAX_GAP_DAYS = 4;
+
 export interface Holding {
   assetId: string;
   kind: ValuationKind;
@@ -167,6 +180,8 @@ export interface Holding {
   unitsMismatch: boolean;
   /** Dated flows behind the XIRR, without the terminal value. */
   flows: CashFlow[];
+  /** Null for deposits, EPF and cash, and when no recent previous price exists. */
+  dayChange: DayChange | null;
 }
 
 export interface PortfolioTotals {
@@ -186,6 +201,8 @@ export interface PortfolioTotals {
   excludedCount: number;
   /** Holdings with units but no price: absent from value and unrealised gain. */
   unpricedCount: number;
+  /** Summed over holdings that have one. */
+  dayChange: DayChange | null;
 }
 
 export interface Portfolio {
@@ -501,6 +518,47 @@ const rupeeAmount: AmountOf = (t) =>
   toPaise(t.amountInr !== null && t.amountInr !== undefined && t.amountInr !== '' ? t.amountInr : t.amount);
 const nativeAmount: AmountOf = (t) => toPaise(t.amount);
 
+function fxOf(price: LatestPrice): bigint | null {
+  return isRupee(price.currency) ? null : toScaled(price.inrPerUnit ?? null, FX_DECIMALS) || null;
+}
+
+// A foreign price with no exchange rate has no rupee value: it is left out
+// rather than added to rupee totals as if it were rupees.
+function rupeeValue(unitsScaled: bigint, price: LatestPrice): bigint | null {
+  const scaledPrice = unitsScaled * toScaled(price.price, PRICE_DECIMALS);
+  if (isRupee(price.currency)) return divRound(scaledPrice, 10n ** BigInt(UNIT_DECIMALS + PRICE_DECIMALS - MONEY_DECIMALS));
+  const fx = fxOf(price);
+  if (fx === null) return null;
+  return divRound(scaledPrice * fx, 10n ** BigInt(UNIT_DECIMALS + PRICE_DECIMALS + FX_DECIMALS - MONEY_DECIMALS));
+}
+
+/** Value at the latest price, less value at the previous price, less money put in between.
+ *  Units come from ledger rows dated on or before each price date, so a trade after
+ *  the latest price is not counted against a price that predates it. */
+export function dayChange(
+  txns: LedgerTxn[],
+  flows: { date: string; paise: bigint }[],
+  latest: LatestPrice | null,
+  previous: LatestPrice | null,
+  asOf: string,
+): DayChange | null {
+  if (!latest || !previous || previous.date >= latest.date) return null;
+  if (dayNumber(latest.date) - dayNumber(previous.date) > DAY_CHANGE_MAX_GAP_DAYS) return null;
+  if (dayNumber(asOf) - dayNumber(latest.date) > DAY_CHANGE_MAX_GAP_DAYS) return null;
+  let unitsThen = 0n;
+  let unitsNow = 0n;
+  for (const t of txns) {
+    if (t.date <= previous.date) unitsThen += toUnits(t.units);
+    if (t.date <= latest.date) unitsNow += toUnits(t.units);
+  }
+  if (unitsThen <= 0n && unitsNow <= 0n) return null;
+  const then = rupeeValue(unitsThen, previous);
+  const now = rupeeValue(unitsNow, latest);
+  if (then === null || now === null) return null;
+  const putIn = flows.reduce((s, f) => (f.date > previous.date && f.date <= latest.date ? s - f.paise : s), 0n);
+  return { amount: rupees(now - then - putIn), base: rupees(then + putIn), since: previous.date };
+}
+
 function walkAll(byAccount: Map<string, LedgerTxn[]>, amountOf: AmountOf, tolerance: bigint) {
   let invested = 0n;
   let realised = 0n;
@@ -527,6 +585,7 @@ export function computeHolding(
   price: LatestPrice | null,
   observations: UnitObservation[] = [],
   unitTolerance: bigint = UNIT_TOLERANCE_SCALED,
+  day: { previousPrice: LatestPrice | null; asOf: string } | null = null,
 ): Holding {
   const byAccount = new Map<string, LedgerTxn[]>();
   let unitsScaled = 0n;
@@ -544,8 +603,7 @@ export function computeHolding(
   const held = unitsScaled > unitTolerance;
   const nativeCurrency = txns.find((t) => !isRupee(t.currency))?.currency ?? price?.currency ?? 'INR';
   const priceInRupees = price !== null && isRupee(price.currency);
-  const fxScaled =
-    price === null || priceInRupees ? null : toScaled(price.inrPerUnit ?? null, FX_DECIMALS) || null;
+  const fxScaled = price === null ? null : fxOf(price);
   const nativeValuePaise =
     price === null
       ? null
@@ -553,19 +611,7 @@ export function computeHolding(
           unitsScaled * toScaled(price.price, PRICE_DECIMALS),
           10n ** BigInt(UNIT_DECIMALS + PRICE_DECIMALS - MONEY_DECIMALS),
         );
-  // A foreign price with no exchange rate has no rupee value: it is left out
-  // rather than added to rupee totals as if it were rupees.
-  const valuePaise =
-    price === null
-      ? null
-      : priceInRupees
-        ? nativeValuePaise
-        : fxScaled === null
-          ? null
-          : divRound(
-              unitsScaled * toScaled(price.price, PRICE_DECIMALS) * fxScaled,
-              10n ** BigInt(UNIT_DECIMALS + PRICE_DECIMALS + FX_DECIMALS - MONEY_DECIMALS),
-            );
+  const valuePaise = price === null ? null : rupeeValue(unitsScaled, price);
 
   let native: NativeFigures | null = null;
   if (!isRupee(nativeCurrency)) {
@@ -618,6 +664,7 @@ export function computeHolding(
     observedAsOf: observed?.asOf ?? null,
     unitsMismatch: observed !== null && !agreesWithObservation(txns, observed, unitTolerance),
     flows,
+    dayChange: day ? dayChange(txns, inr.flows, price, day.previousPrice, day.asOf) : null,
   };
 }
 
@@ -650,6 +697,7 @@ function blankHolding(assetId: string, kind: ValuationKind): Holding {
     observedAsOf: null,
     unitsMismatch: false,
     flows: [],
+    dayChange: null,
   };
 }
 
@@ -875,6 +923,8 @@ export function computeCashHolding(assetId: string, observations: UnitObservatio
 export function computePortfolio(input: {
   transactions: LedgerTxn[];
   prices: LatestPrice[];
+  /** Each asset's price on the price date before its latest, for the 1D change. */
+  previousPrices?: LatestPrice[];
   observations?: UnitObservation[];
   assets?: AssetInfo[];
   /** yyyy-MM-dd that deposits are accrued to. Today when absent. */
@@ -888,6 +938,7 @@ export function computePortfolio(input: {
     txnsByAsset.set(t.assetId, list);
   }
   const priceByAsset = new Map(input.prices.map((p) => [p.assetId, p]));
+  const previousByAsset = new Map((input.previousPrices ?? []).map((p) => [p.assetId, p]));
   const obsByAsset = new Map<string, UnitObservation[]>();
   for (const o of input.observations ?? []) {
     const list = obsByAsset.get(o.assetId) ?? [];
@@ -922,6 +973,7 @@ export function computePortfolio(input: {
             priceByAsset.get(assetId) ?? null,
             observations,
             unitToleranceFor(info?.assetClass),
+            { previousPrice: previousByAsset.get(assetId) ?? null, asOf },
           );
       }
     })
@@ -942,6 +994,9 @@ export function totalsOf(holdings: Holding[]): PortfolioTotals {
   let valueOnlyCount = 0;
   let xirrComputable = true;
   const flows: CashFlow[] = [];
+  let dayAmount = 0n;
+  let dayBase = 0n;
+  let daySince: string | null = null;
 
   for (const h of holdings) {
     if (h.isCash) {
@@ -949,6 +1004,11 @@ export function totalsOf(holdings: Holding[]): PortfolioTotals {
       continue;
     }
     if (h.value !== null) value += toPaise(h.value);
+    if (h.dayChange) {
+      dayAmount += toPaise(h.dayChange.amount);
+      dayBase += toPaise(h.dayChange.base);
+      if (daySince === null || h.dayChange.since < daySince) daySince = h.dayChange.since;
+    }
     if (h.held && h.value === null) unpricedCount += 1;
     if (h.valueOnly) {
       valueOnlyCount += 1;
@@ -979,5 +1039,16 @@ export function totalsOf(holdings: Holding[]): PortfolioTotals {
     xirr: xirrComputable ? xirr(flows) : null,
     excludedCount,
     unpricedCount,
+    dayChange: daySince === null ? null : { amount: rupees(dayAmount), base: rupees(dayBase), since: daySince },
+  };
+}
+
+/** The holdings still held that moved most since their previous price, by rupees. */
+export function topMovers<H extends Holding>(holdings: H[], count = 3): { gainers: H[]; losers: H[] } {
+  const moved = holdings.filter((h) => h.held && h.dayChange && Math.abs(h.dayChange.amount) >= 1);
+  const by = (h: H) => h.dayChange!.amount;
+  return {
+    gainers: moved.filter((h) => by(h) > 0).sort((a, b) => by(b) - by(a)).slice(0, count),
+    losers: moved.filter((h) => by(h) < 0).sort((a, b) => by(a) - by(b)).slice(0, count),
   };
 }

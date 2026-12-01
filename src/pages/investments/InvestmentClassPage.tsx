@@ -125,6 +125,7 @@ export default function InvestmentClassPage() {
           invested={t.invested > 0 ? t.invested : null}
           returns={t.invested > 0 ? t.unrealisedGain : null}
           xirr={t.xirr}
+          day={t.dayChange}
         />
       )}
       <p className="mb-6 text-2xs text-muted-foreground">

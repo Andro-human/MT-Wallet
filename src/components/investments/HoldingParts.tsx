@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { ChevronRight } from 'lucide-react';
 import type { AssetTransactionRow, FundHolding } from '@/hooks/useInvestments';
+import type { DayChange } from '@/lib/investmentMath';
 import { formatINR } from '@/lib/formatCurrency';
 import { PALETTE } from '@/lib/categoryColors';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -17,6 +18,7 @@ import {
   rupee,
   signedDollars,
   signedRupee,
+  since,
   typeLabel,
   unitPlaces,
   units,
@@ -47,24 +49,46 @@ export function Stat({
 
 export const statFigure = 'text-xl sm:text-2xl font-semibold currency-display';
 
+/** "+₹1,234 (+0.4%)", gold when up. */
+export function DayAmount({ change, className }: { change: DayChange; className?: string }) {
+  return (
+    <span className={cn(gainTone(change.amount), className)}>
+      {signedRupee(change.amount)}
+      {change.base > 0 ? ` (${percent(change.amount / change.base)})` : ''}
+    </span>
+  );
+}
+
 /** Current value, invested value, total returns and XIRR, in the stat strip. */
 export function ReturnsStrip({
   value,
   invested,
   returns,
   xirr,
+  day = null,
   loading = false,
 }: {
   value: number | null;
   invested: number | null;
   returns: number | null;
   xirr: number | null;
+  day?: DayChange | null;
   loading?: boolean;
 }) {
   const returnsPct = returns !== null && invested ? returns / invested : null;
   return (
     <div className="stat-strip items-stretch mb-3 pb-5 border-b border-border/60">
-      <Stat label="Current value" loading={loading}>
+      <Stat
+        label="Current value"
+        loading={loading}
+        note={
+          day ? (
+            <>
+              1D <DayAmount change={day} /> {since(day.since)}
+            </>
+          ) : undefined
+        }
+      >
         <p className={cn(statFigure, 'text-foreground')}>{value !== null ? rupee(value) : '—'}</p>
       </Stat>
       <Stat label="Invested value" loading={loading}>
@@ -145,7 +169,7 @@ export function Ledger({ rows, places }: { rows: AssetTransactionRow[]; places: 
 }
 
 /** The metadata line under a holding's name, plus its warnings. */
-export function HoldingFacts({ holding: h }: { holding: FundHolding }) {
+export function HoldingFacts({ holding: h, showDay = true }: { holding: FundHolding; showDay?: boolean }) {
   const held = h.held;
   const returnsPct = h.unrealisedGain !== null && h.invested ? h.unrealisedGain / h.invested : null;
   const isStock = h.asset.asset_class !== 'mutual_fund';
@@ -203,6 +227,11 @@ export function HoldingFacts({ holding: h }: { holding: FundHolding }) {
             </span>
           )}
           {h.xirr !== null && <span className="amount">XIRR {xirrPercent(h.xirr)}</span>}
+          {showDay && held && h.dayChange && (
+            <span className="amount">
+              1D <DayAmount change={h.dayChange} /> {since(h.dayChange.since)}
+            </span>
+          )}
           {isStock && h.charges > 0 && <span className="amount">charges {formatINR(h.charges, true)}</span>}
         </div>
       )}
