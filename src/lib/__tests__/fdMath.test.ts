@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest';
+import {
+  addMonths,
+  discountedMonthlyRate,
+  fdFigures,
+  parseFdTerms,
+  yearFraction,
+  type FdTerms,
+} from '../fdMath';
+
+const terms = (over: Partial<FdTerms>): FdTerms => ({
+  startDate: '2025-01-01',
+  maturityDate: '2026-01-01',
+  ratePercent: 7,
+  interest: 'cumulative',
+  frequency: 'quarterly',
+  dayBasis: '365',
+  onMaturity: 'pay',
+  ...over,
+});
+
+describe('addMonths', () => {
+  it('keeps the day of the month', () => {
+    expect(addMonths('2025-01-15', 3)).toBe('2025-04-15');
+    expect(addMonths('2025-11-15', 3)).toBe('2026-02-15');
+  });
+
+  it('clamps to the last day of a shorter month', () => {
+    expect(addMonths('2025-01-31', 1)).toBe('2025-02-28');
+    expect(addMonths('2028-01-31', 1)).toBe('2028-02-29');
+    expect(addMonths('2025-01-31', 3)).toBe('2025-04-30');
+  });
+});
+
+describe('yearFraction', () => {
+  it('counts every year as 365 days on the 365 basis', () => {
+    expect(yearFraction('2027-12-01', '2028-03-01', '365')).toBeCloseTo(91 / 365, 12);
+  });
+
+  it('counts days falling in a leap year over 366 on the actual basis', () => {
+    expect(yearFraction('2027-12-01', '2028-03-01', 'actual')).toBeCloseTo(31 / 365 + 60 / 366, 12);
+  });
+});
+
+describe('fdFigures', () => {
+  it('compounds a one-year cumulative deposit quarterly (1 lakh at 7% is 1,07,185.90)', () => {
+    const f = fdFigures(100000, terms({}), '2026-01-01');
+    expect(f.maturityAmount).toBe(107185.9);
+    expect(f.accruedValue).toBe(107185.9);
+    expect(f.estimate).toBe(false);
+    expect(f.effectiveRatePercent).toBeCloseTo(7.1859, 4);
+  });
+
+  it('accrues to the valuation date, each completed quarter earning for its actual days', () => {
+    const f = fdFigures(100000, terms({}), '2025-07-01');
+    expect(f.accruedValue).toBe(103501.36);
+  });
+
+  it('adds simple interest on the accumulated amount for the broken last period', () => {
+    const f = fdFigures(100000, terms({ maturityDate: '2026-02-05' }), '2026-03-01');
+    expect(f.maturityAmount).toBe(107905.36);
+    expect(f.accruedValue).toBe(107905.36);
+    expect(f.estimate).toBe(true);
+  });
+
+  it('pays simple interest on a tenure under 6 months whatever the compounding', () => {
+    const f = fdFigures(100000, terms({ ratePercent: 6, maturityDate: '2025-04-01' }), '2025-04-01');
+    expect(f.shortTenure).toBe(true);
+    expect(f.maturityAmount).toBe(101479.45);
+    expect(f.effectiveRatePercent).toBe(6);
+  });
+
+  it('pays simple interest for a simple deposit, on the leap-year basis when asked', () => {
+    const base = { interest: 'simple' as const, ratePercent: 10, startDate: '2027-12-01', maturityDate: '2028-03-01' };
+    expect(fdFigures(100000, terms(base), '2028-03-01').maturityAmount).toBe(102493.15);
+    expect(fdFigures(100000, terms({ ...base, dayBasis: 'actual' }), '2028-03-01').maturityAmount).toBe(102488.66);
+  });
+
+  it('pays quarterly interest as P x r / 4, keeping value at the principal', () => {
+    const f = fdFigures(100000, terms({ interest: 'payout' }), '2025-08-01');
+    expect(f.accruedValue).toBe(100000);
+    expect(f.maturityAmount).toBe(100000);
+    expect(f.payouts).toEqual([
+      { date: '2025-04-01', amount: 1750 },
+      { date: '2025-07-01', amount: 1750 },
+      { date: '2025-10-01', amount: 1750 },
+      { date: '2026-01-01', amount: 1750 },
+    ]);
+    expect(f.estimate).toBe(false);
+  });
+
+  it('pays monthly interest at the discounted rate', () => {
+    const i = 1 + 0.07 / 12;
+    expect(discountedMonthlyRate(0.07)).toBeCloseTo((0.0175 / (i * i + i + 1)) * 12, 12);
+    const f = fdFigures(100000, terms({ interest: 'payout', frequency: 'monthly' }), '2025-01-01');
+    expect(f.payouts).toHaveLength(12);
+    expect(f.payouts[0]).toEqual({ date: '2025-02-01', amount: 579.94 });
+  });
+
+  it('pays the broken last payout period as simple interest and marks it an estimate', () => {
+    const f = fdFigures(100000, terms({ interest: 'payout', maturityDate: '2025-08-01' }), '2025-01-01');
+    expect(f.payouts.map((p) => p.date)).toEqual(['2025-04-01', '2025-07-01', '2025-08-01']);
+    expect(f.payouts[2].amount).toBe(Math.round(100000 * 0.07 * (31 / 365) * 100) / 100);
+    expect(f.estimate).toBe(true);
+  });
+
+  it('marks half-yearly and yearly payout as estimates', () => {
+    expect(fdFigures(100000, terms({ interest: 'payout', frequency: 'half_yearly' }), '2025-01-01').estimate).toBe(true);
+    expect(fdFigures(100000, terms({ interest: 'payout', frequency: 'yearly' }), '2025-01-01').payouts).toEqual([
+      { date: '2026-01-01', amount: 7000 },
+    ]);
+  });
+});
+
+describe('parseFdTerms', () => {
+  const stored = {
+    bank: 'Example Bank',
+    start_date: '2025-01-01',
+    maturity_date: '2026-01-01',
+    rate: 7,
+    interest: 'cumulative',
+    frequency: 'monthly',
+    day_basis: 'actual',
+    on_maturity: 'renew_all',
+  };
+
+  it('reads stored terms', () => {
+    expect(parseFdTerms(stored)).toEqual({
+      startDate: '2025-01-01',
+      maturityDate: '2026-01-01',
+      ratePercent: 7,
+      interest: 'cumulative',
+      frequency: 'monthly',
+      dayBasis: 'actual',
+      onMaturity: 'renew_all',
+    });
+  });
+
+  it('defaults the optional fields', () => {
+    const { frequency: _f, day_basis: _d, on_maturity: _o, ...required } = stored;
+    expect(parseFdTerms(required)).toMatchObject({ frequency: 'quarterly', dayBasis: '365', onMaturity: 'pay' });
+  });
+
+  it('refuses terms that cannot be valued', () => {
+    expect(parseFdTerms(null)).toBeNull();
+    expect(parseFdTerms({ ...stored, maturity_date: '2024-12-31' })).toBeNull();
+    expect(parseFdTerms({ ...stored, rate: 0 })).toBeNull();
+    expect(parseFdTerms({ ...stored, interest: 'other' })).toBeNull();
+    expect(parseFdTerms({ ...stored, start_date: '1/1/2025' })).toBeNull();
+  });
+});
