@@ -4,6 +4,7 @@ import { format } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { useProfile } from './useProfile';
+import { latestSmsBalances, smsIsNewer, type SmsBalance, type SmsBalanceRow } from '@/lib/smsBalance';
 import {
   computePortfolio,
   type AssetTxnType,
@@ -59,6 +60,7 @@ export interface ObservationRow {
   units: number | null;
   value: number | null;
   source_kind: string;
+  created_at?: string | null;
 }
 
 interface LatestPriceRow {
@@ -92,6 +94,7 @@ interface InvestmentData {
   prices: LatestPriceRow[];
   fxRates: FxRateRow[];
   imports: StatementImportRow[];
+  smsBalances: SmsBalanceRow[];
 }
 
 /** The latest rate published on or before `date`, else the oldest one held. */
@@ -121,12 +124,42 @@ async function fetchAll<T>(build: () => any): Promise<T[]> {
   return all;
 }
 
+const smsObservation = (assetId: string, sms: SmsBalance): ObservationRow => ({
+  asset_id: assetId,
+  account_ref: '',
+  as_of: sms.date,
+  units: null,
+  value: sms.value,
+  source_kind: 'sms',
+  created_at: sms.at,
+});
+
+/** Newest first. Empty rather than failing, so the page still loads if the column is missing. */
+async function fetchSmsBalances(userId: string): Promise<SmsBalanceRow[]> {
+  try {
+    const { data, error } = await db
+      .from('transactions')
+      .select('id, transacted_at, account_last4, bank_name, available_balance')
+      .eq('user_id', userId)
+      .not('available_balance', 'is', null)
+      .order('transacted_at', { ascending: false })
+      .limit(500);
+    return error ? [] : ((data ?? []) as SmsBalanceRow[]);
+  } catch {
+    return [];
+  }
+}
+
 export interface FundHolding extends Holding {
   asset: AssetRow;
   /** Newest first. */
   ledger: AssetTransactionRow[];
-  /** Balance entries (value without units), newest first. */
+  /** Balance entries (value without units), newest first; an SMS balance has source_kind 'sms'. */
   balances: ObservationRow[];
+  /** The newest balance an SMS stated for this bank account. */
+  smsBalance: SmsBalance | null;
+  /** The value shown is that SMS balance, being newer than any entered by hand. */
+  valueFromSms: boolean;
 }
 
 export type AssetClassKey = 'mutual_fund' | 'in_stock' | 'us_stock' | 'fd' | 'epf' | 'crypto' | 'bank';
@@ -168,9 +201,9 @@ export function useInvestments() {
     queryKey: [KEY, user?.id],
     queryFn: async (): Promise<InvestmentData> => {
       if (!user) {
-        return { assets: [], transactions: [], observations: [], prices: [], fxRates: [], imports: [] };
+        return { assets: [], transactions: [], observations: [], prices: [], fxRates: [], imports: [], smsBalances: [] };
       }
-      const [assets, transactions, observations, prices, fxRates, imports] = await Promise.all([
+      const [assets, transactions, observations, prices, fxRates, imports, smsBalances] = await Promise.all([
         fetchAll<AssetRow>(() =>
           db
             .from('assets')
@@ -192,7 +225,7 @@ export function useInvestments() {
         fetchAll<ObservationRow>(() =>
           db
             .from('asset_unit_observations')
-            .select('asset_id, account_ref, as_of, units, value, source_kind')
+            .select('asset_id, account_ref, as_of, units, value, source_kind, created_at')
             .eq('user_id', user.id)
             .order('as_of', { ascending: true })
             .order('id', { ascending: true }),
@@ -221,8 +254,9 @@ export function useInvestments() {
             .order('created_at', { ascending: false })
             .order('id', { ascending: true }),
         ),
+        fetchSmsBalances(user.id),
       ]);
-      return { assets, transactions, observations, prices, fxRates, imports };
+      return { assets, transactions, observations, prices, fxRates, imports, smsBalances };
     },
     enabled: !!user,
   });
@@ -244,6 +278,28 @@ export function useInvestments() {
       currency: t.currency,
       amountInr: t.amount_inr,
     }));
+    const smsByAsset = latestSmsBalances(
+      data.assets.filter((a) => a.asset_class === 'bank'),
+      data.smsBalances,
+    );
+    const smsInUse = new Map<string, SmsBalance>();
+    for (const [assetId, sms] of smsByAsset) {
+      const manual = data.observations
+        .filter((o) => o.asset_id === assetId && o.units === null && o.value !== null)
+        .reduce<ObservationRow | null>(
+          (best, o) =>
+            !best || o.as_of > best.as_of || (o.as_of === best.as_of && (o.created_at ?? '') > (best.created_at ?? ''))
+              ? o
+              : best,
+          null,
+        );
+      if (smsIsNewer(sms, manual)) smsInUse.set(assetId, sms);
+    }
+    const valuedObservations = [
+      ...data.observations.filter((o) => o.as_of !== smsInUse.get(o.asset_id)?.date),
+      ...[...smsInUse].map(([assetId, sms]) => smsObservation(assetId, sms)),
+    ];
+
     const portfolio = computePortfolio({
       asOf: format(new Date(), 'yyyy-MM-dd'),
       assets: data.assets.map((a) => ({ id: a.id, assetClass: a.asset_class, terms: a.terms })),
@@ -259,7 +315,7 @@ export function useInvestments() {
           rateDate: rate?.rate_date ?? null,
         };
       }),
-      observations: data.observations.map((o) => ({
+      observations: valuedObservations.map((o) => ({
         assetId: o.asset_id,
         accountRef: o.account_ref,
         asOf: o.as_of,
@@ -293,7 +349,12 @@ export function useInvestments() {
       list.push(o);
       balancesByAsset.set(o.asset_id, list);
     }
-    for (const list of balancesByAsset.values()) list.sort((a, b) => b.as_of.localeCompare(a.as_of));
+    for (const [assetId, sms] of smsByAsset) {
+      balancesByAsset.set(assetId, [...(balancesByAsset.get(assetId) ?? []), smsObservation(assetId, sms)]);
+    }
+    for (const list of balancesByAsset.values()) {
+      list.sort((a, b) => b.as_of.localeCompare(a.as_of) || (b.created_at ?? '').localeCompare(a.created_at ?? ''));
+    }
 
     const holdings: FundHolding[] = [];
     for (const h of portfolio.holdings) {
@@ -304,6 +365,8 @@ export function useInvestments() {
         asset,
         ledger: ledgerByAsset.get(h.assetId) ?? [],
         balances: balancesByAsset.get(h.assetId) ?? [],
+        smsBalance: smsByAsset.get(h.assetId) ?? null,
+        valueFromSms: smsInUse.has(h.assetId),
       });
     }
 

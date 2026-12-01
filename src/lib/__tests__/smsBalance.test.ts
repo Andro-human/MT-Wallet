@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { bankKey, istDate, latestSmsBalances, sameBank, smsIsNewer, type SmsBalanceRow } from '../smsBalance';
+
+const row = (id: string, at: string, bank: string | null, last4: string | null, balance: number | string | null): SmsBalanceRow => ({
+  id,
+  transacted_at: at,
+  bank_name: bank,
+  account_last4: last4,
+  available_balance: balance,
+});
+
+describe('bank names', () => {
+  it('reduces the names banks and the parser use to one key', () => {
+    expect(bankKey('Kotak Mahindra Bank')).toBe('kotak');
+    expect(bankKey('Kotak Bank')).toBe('kotak');
+    expect(bankKey('Punjab National Bank')).toBe('pnb');
+    expect(bankKey('PNB')).toBe('pnb');
+    expect(bankKey('State Bank of India')).toBe('sbi');
+    expect(bankKey('HSBC India')).toBe('hsbc');
+  });
+
+  it('tells a card issuer apart from a bank sharing the same last four digits', () => {
+    expect(sameBank('PNB', 'HSBC')).toBe(false);
+    expect(sameBank('Kotak Bank', 'ICICI Bank')).toBe(false);
+    expect(sameBank('Kotak Bank', 'Kotak Mahindra Bank')).toBe(true);
+    expect(sameBank('HDFC', 'HDFC Bank Ltd')).toBe(true);
+    expect(sameBank('PNB', null)).toBe(false);
+  });
+});
+
+describe('latest SMS balance per account', () => {
+  const accounts = [
+    { id: 'pnb', terms: { bank: 'PNB', last4: '1111' } },
+    { id: 'kotak', terms: { bank: 'Kotak Bank', last4: '2222' } },
+    { id: 'no-bank', terms: { bank: null, last4: '3333' } },
+  ];
+
+  it("takes the newest balance from the account's own bank, ignoring a card with the same digits", () => {
+    const rows = [
+      row('a', '2026-11-29T05:00:00Z', 'PNB', '1111', '52000.50'),
+      row('b', '2026-11-30T09:00:00Z', 'HSBC', '1111', 180000),
+      row('c', '2026-11-30T08:30:00Z', 'PNB', '1111', 48750.25),
+      row('d', '2026-11-30T10:00:00Z', 'Kotak Mahindra Bank', '9999', 1000),
+    ];
+    const out = latestSmsBalances(accounts, rows);
+    expect(out.get('pnb')).toEqual({ at: '2026-11-30T08:30:00Z', date: '2026-11-30', value: 48750.25, bank: 'PNB' });
+    expect(out.has('kotak')).toBe(false);
+  });
+
+  it('skips an account entered without its bank, since its last four digits alone could match a card', () => {
+    expect(latestSmsBalances(accounts, [row('a', '2026-11-30T08:00:00Z', 'Some Bank', '3333', 500)]).size).toBe(0);
+  });
+
+  it("dates an SMS by India's calendar day", () => {
+    expect(istDate('2026-11-30T19:00:00Z')).toBe('2026-12-01');
+  });
+});
+
+describe('SMS against a balance entered by hand', () => {
+  const sms = { at: '2026-11-30T08:30:00Z', date: '2026-11-30', value: 100, bank: 'PNB' };
+
+  it('uses the SMS when nothing was entered, or the entry is older', () => {
+    expect(smsIsNewer(sms, null)).toBe(true);
+    expect(smsIsNewer(sms, { as_of: '2026-11-28', created_at: '2026-11-30T12:00:00Z' })).toBe(true);
+  });
+
+  it('keeps a later entry, and on the same day the one recorded last', () => {
+    expect(smsIsNewer(sms, { as_of: '2026-12-01', created_at: '2026-12-01T03:00:00Z' })).toBe(false);
+    expect(smsIsNewer(sms, { as_of: '2026-11-30', created_at: '2026-11-30T09:00:00Z' })).toBe(false);
+    expect(smsIsNewer(sms, { as_of: '2026-11-30', created_at: '2026-11-30T07:00:00Z' })).toBe(true);
+  });
+});
