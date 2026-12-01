@@ -35,10 +35,12 @@ const KIND_LABEL: Record<string, string> = {
   groww_holdings: 'Groww stock holdings',
   indmoney_trades: 'INDmoney US trades',
   indmoney_holdings: 'INDmoney US holdings',
+  groww_contract_note: 'Groww contract note',
 };
 
 const describeStatement = (s: ImportPreview['statement']) => {
   const label = KIND_LABEL[s.kind] ?? 'Statement';
+  if (s.kind === 'groww_contract_note') return `${label} for ${day(s.period_end)}.`;
   return s.period_start === s.period_end
     ? `${label} as of ${day(s.period_end)}.`
     : `${label}, ${day(s.period_start)} to ${day(s.period_end)}.`;
@@ -147,7 +149,7 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
           <DialogDescription>
             {preview
               ? `${describeStatement(preview.statement)} Check it, then confirm.`
-              : 'A detailed CAMS + KFintech statement (PDF), a Groww stock order history or holdings file, or an INDmoney trades or holdings report (.xlsx).'}
+              : 'A detailed CAMS + KFintech statement or a Groww contract note (PDF), a Groww stock order history or holdings file, or an INDmoney trades or holdings report (.xlsx).'}
           </DialogDescription>
         </DialogHeader>
 
@@ -190,8 +192,8 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
                 }}
               />
               <p className="text-2xs text-muted-foreground">
-                The one you chose when requesting the statement. Used to read the file and never
-                stored. Spreadsheets need none.
+                The one you chose when requesting the statement; a Groww contract note uses your
+                PAN. Used to read the file and never stored. Spreadsheets need none.
               </p>
             </div>
 
@@ -202,6 +204,12 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
             <p className="text-sm">
               <span className="amount">{preview.new_count}</span> new
               <span className="text-muted-foreground">
+                {preview.upgrade_count > 0 && (
+                  <>
+                    {' · '}
+                    <span className="amount">{preview.upgrade_count}</span> replacing less exact rows
+                  </>
+                )}
                 {' · '}
                 <span className="amount">{preview.existing_count}</span> already present
                 {' · '}
@@ -234,6 +242,7 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
                       <span className={cn(f.new_count > 0 && 'text-foreground')}>
                         {f.new_count} new
                       </span>
+                      {f.upgrade_count > 0 && ` · ${f.upgrade_count} replacing`}
                       {' · '}
                       {f.existing_count} present
                     </span>
@@ -286,9 +295,9 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
                 <Button onClick={runCommit} disabled={pending}>
                   {commitImport.isPending
                     ? 'Importing...'
-                    : preview.new_count === 0
+                    : preview.new_count + preview.upgrade_count === 0
                       ? 'Confirm, nothing new'
-                      : `Import ${rows(preview.new_count)}`}
+                      : `Import ${rows(preview.new_count + preview.upgrade_count)}`}
                 </Button>
               )}
             </>
