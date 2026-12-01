@@ -37,6 +37,7 @@ const KIND_LABEL: Record<string, string> = {
   indmoney_holdings: 'INDmoney US holdings',
   groww_contract_note: 'Groww contract note',
   epf_passbook: 'EPF passbook',
+  coindcx_trades: 'CoinDCX trade report',
 };
 
 const describeStatement = (s: ImportPreview['statement']) => {
@@ -150,7 +151,7 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
           <DialogDescription>
             {preview
               ? `${describeStatement(preview.statement)} Check it, then confirm.`
-              : 'A detailed CAMS + KFintech statement, a Groww contract note or an EPF passbook (PDF), a Groww stock order history or holdings file, or an INDmoney trades or holdings report (.xlsx).'}
+              : 'A detailed CAMS + KFintech statement, a Groww contract note or an EPF passbook (PDF), a Groww stock order history or holdings file, an INDmoney trades or holdings report, or a CoinDCX trade report (.xlsx).'}
           </DialogDescription>
         </DialogHeader>
 
