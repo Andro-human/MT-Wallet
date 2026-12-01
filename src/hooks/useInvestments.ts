@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { format } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { useProfile } from './useProfile';
@@ -29,6 +30,7 @@ export interface AssetRow {
   ticker: string | null;
   exchange: string | null;
   currency: string;
+  terms: Record<string, unknown> | null;
 }
 
 export interface AssetTransactionRow {
@@ -50,7 +52,7 @@ export interface AssetTransactionRow {
   created_at: string;
 }
 
-interface ObservationRow {
+export interface ObservationRow {
   asset_id: string;
   account_ref: string;
   as_of: string;
@@ -123,9 +125,11 @@ export interface FundHolding extends Holding {
   asset: AssetRow;
   /** Newest first. */
   ledger: AssetTransactionRow[];
+  /** Balance entries (value without units), newest first. */
+  balances: ObservationRow[];
 }
 
-export type AssetClassKey = 'mutual_fund' | 'in_stock' | 'us_stock';
+export type AssetClassKey = 'mutual_fund' | 'in_stock' | 'us_stock' | 'fd' | 'epf' | 'crypto' | 'bank';
 
 export interface AssetClassView {
   key: AssetClassKey;
@@ -151,6 +155,10 @@ const CLASSES: { key: AssetClassKey; label: string; sources: string[] }[] = [
   { key: 'mutual_fund', label: 'Mutual funds', sources: ['cas_detailed'] },
   { key: 'in_stock', label: 'Indian stocks', sources: ['groww_orders', 'groww_holdings', 'groww_contract_note'] },
   { key: 'us_stock', label: 'US stocks', sources: ['indmoney_trades', 'indmoney_holdings', 'indmoney_email'] },
+  { key: 'fd', label: 'Fixed deposits', sources: [] },
+  { key: 'epf', label: 'EPF', sources: ['epf_passbook'] },
+  { key: 'crypto', label: 'Crypto', sources: ['coindcx_trades'] },
+  { key: 'bank', label: 'Bank balances', sources: [] },
 ];
 
 export function useInvestments() {
@@ -166,7 +174,7 @@ export function useInvestments() {
         fetchAll<AssetRow>(() =>
           db
             .from('assets')
-            .select('id, asset_class, name, identity_key, isin, amfi_code, ticker, exchange, currency')
+            .select('id, asset_class, name, identity_key, isin, amfi_code, ticker, exchange, currency, terms')
             .eq('user_id', user.id)
             .order('id', { ascending: true }),
         ),
@@ -237,6 +245,8 @@ export function useInvestments() {
       amountInr: t.amount_inr,
     }));
     const portfolio = computePortfolio({
+      asOf: format(new Date(), 'yyyy-MM-dd'),
+      assets: data.assets.map((a) => ({ id: a.id, assetClass: a.asset_class, terms: a.terms })),
       transactions: ledgerTxns,
       prices: data.prices.map((p) => {
         const rate = p.currency === 'INR' ? null : rateFor(data.fxRates, p.currency, p.price_date);
@@ -254,6 +264,7 @@ export function useInvestments() {
         accountRef: o.account_ref,
         asOf: o.as_of,
         units: o.units,
+        value: o.value,
         // INDmoney's holdings report trails its trades by a day or more.
         lagDays: o.source_kind === 'indmoney_holdings' ? 3 : 0,
       })),
@@ -275,17 +286,31 @@ export function useInvestments() {
       );
     }
 
+    const balancesByAsset = new Map<string, ObservationRow[]>();
+    for (const o of data.observations) {
+      if (o.units !== null || o.value === null) continue;
+      const list = balancesByAsset.get(o.asset_id) ?? [];
+      list.push(o);
+      balancesByAsset.set(o.asset_id, list);
+    }
+    for (const list of balancesByAsset.values()) list.sort((a, b) => b.as_of.localeCompare(a.as_of));
+
     const holdings: FundHolding[] = [];
     for (const h of portfolio.holdings) {
       const asset = assetById.get(h.assetId);
       if (!asset) continue;
-      holdings.push({ ...h, asset, ledger: ledgerByAsset.get(h.assetId) ?? [] });
+      holdings.push({
+        ...h,
+        asset,
+        ledger: ledgerByAsset.get(h.assetId) ?? [],
+        balances: balancesByAsset.get(h.assetId) ?? [],
+      });
     }
 
     const classes: AssetClassView[] = CLASSES.map(({ key, label, sources }) => {
       const members = holdings.filter((h) => h.asset.asset_class === key);
       const priceDates = members
-        .filter((h) => h.units > 0 && h.priceDate)
+        .filter((h) => h.held && h.priceDate)
         .map((h) => h.priceDate as string)
         .sort();
       const asOf = data.imports

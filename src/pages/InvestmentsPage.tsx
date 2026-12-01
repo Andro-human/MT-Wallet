@@ -1,15 +1,27 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { format } from 'date-fns';
-import { ChevronDown, FileUp, Sprout } from 'lucide-react';
+import { ChevronDown, FileUp, Plus, Sprout } from 'lucide-react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { BrokerMailStatus } from '@/components/investments/BrokerMailStatus';
 import { ImportStatementDialog } from '@/components/investments/ImportStatementDialog';
+import { FdCloseDialog, FdDialog } from '@/components/investments/FdDialogs';
+import { fdDraftFrom, newFdDraft } from '@/components/investments/fdDraft';
+import { BalanceDialog, type BankAsset } from '@/components/investments/BalanceDialog';
+import { BalanceRow, FdRow } from '@/components/investments/ManualHoldingRows';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   useInvestments,
+  type AssetClassKey,
   type AssetTransactionRow,
   type FundHolding,
 } from '@/hooks/useInvestments';
+import type { FdForm, ManualRequest } from '@/hooks/useManualInvestments';
 import { formatINR } from '@/lib/formatCurrency';
 import { PALETTE } from '@/lib/categoryColors';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -43,7 +55,23 @@ const TYPE_LABEL: Record<string, string> = {
   contribution: 'contribution',
   interest: 'interest',
   fee: 'fee',
+  fd_close: 'closed',
+  withdrawal: 'withdrawal',
+  transfer_in: 'transfer in',
+  transfer_out: 'transfer out',
 };
+
+const HOLDING_NOUN: Record<AssetClassKey, { held: string; closed: string }> = {
+  mutual_fund: { held: 'fund', closed: 'fully redeemed fund' },
+  in_stock: { held: 'holding', closed: 'sold holding' },
+  us_stock: { held: 'holding', closed: 'sold holding' },
+  crypto: { held: 'coin', closed: 'sold coin' },
+  fd: { held: 'deposit', closed: 'closed deposit' },
+  epf: { held: 'account', closed: 'empty account' },
+  bank: { held: 'account', closed: 'account without a balance' },
+};
+
+const PRICED: ReadonlySet<AssetClassKey> = new Set(['mutual_fund', 'in_stock', 'us_stock', 'crypto']);
 
 const TAX_LABEL: Record<string, string> = {
   STAMP_DUTY_TAX: 'stamp duty',
@@ -145,7 +173,7 @@ function FundRow({
   onToggle: () => void;
 }) {
   const h = holding;
-  const held = h.units > 0;
+  const held = h.held;
   const barWidth = maxValue > 0 && h.value ? (h.value / maxValue) * 100 : 0;
   const gainPct =
     h.unrealisedGain !== null && h.invested ? h.unrealisedGain / h.invested : null;
@@ -302,11 +330,49 @@ export default function InvestmentsPage() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [showRedeemed, setShowRedeemed] = useState(false);
+  const [fdDialog, setFdDialog] = useState<{ draft: FdForm; mode: 'add' | 'edit' | 'renew'; before?: ManualRequest[] } | null>(null);
+  const [closing, setClosing] = useState<{ holding: FundHolding; mode: 'close' | 'renew' } | null>(null);
+  const [balanceDialog, setBalanceDialog] = useState<{ kind: 'bank' | 'epf'; target?: { assetId: string; name: string } } | null>(null);
+  const today = format(new Date(), 'yyyy-MM-dd');
 
   const holdings = view?.holdings ?? [];
   const totals = view?.totals;
   const isEmpty = !isLoading && !isError && holdings.length === 0;
   const maxValue = holdings.reduce((m, h) => Math.max(m, h.value ?? 0), 0);
+  const bankAssets: BankAsset[] = holdings
+    .filter((h) => h.asset.asset_class === 'bank')
+    .map((h) => {
+      const t = (h.asset.terms ?? {}) as Record<string, unknown>;
+      return {
+        assetId: h.assetId,
+        bank: typeof t.bank === 'string' ? t.bank : null,
+        last4: typeof t.last4 === 'string' ? t.last4 : null,
+      };
+    });
+
+  const addMenu = (primary: boolean) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-lg text-sm transition-colors shrink-0',
+            primary
+              ? 'px-4 py-2 border border-border font-medium hover:bg-muted/30'
+              : 'px-3 py-1.5 border border-border text-muted-foreground hover:text-foreground hover:bg-muted/30',
+          )}
+        >
+          <Plus className="w-4 h-4" /> Add
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="w-48">
+        <DropdownMenuItem onClick={() => setFdDialog({ draft: newFdDraft(), mode: 'add' })}>
+          Fixed deposit
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={() => setBalanceDialog({ kind: 'bank' })}>Bank balance</DropdownMenuItem>
+        <DropdownMenuItem onClick={() => setBalanceDialog({ kind: 'epf' })}>EPF balance by hand</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
   const totalGainPct =
     totals && totals.invested > 0 ? totals.unrealisedGain / totals.invested : null;
 
@@ -324,16 +390,19 @@ export default function InvestmentsPage() {
               Investments
             </h1>
             <p className="text-xs font-mono text-muted-foreground mt-2 uppercase tracking-widest">
-              Funds and stocks
+              Funds, stocks, deposits and balances
             </p>
           </div>
           {!isEmpty && !isError && (
-            <button
-              onClick={() => setImportOpen(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground hover:bg-muted/30 transition-colors shrink-0"
-            >
-              <FileUp className="w-4 h-4" /> Import
-            </button>
+            <div className="flex items-center gap-2">
+              {addMenu(false)}
+              <button
+                onClick={() => setImportOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border text-sm text-muted-foreground hover:text-foreground hover:bg-muted/30 transition-colors shrink-0"
+              >
+                <FileUp className="w-4 h-4" /> Import
+              </button>
+            </div>
           )}
         </motion.div>
 
@@ -355,15 +424,18 @@ export default function InvestmentsPage() {
             <Sprout className="w-10 h-10 mx-auto mb-4 text-muted-foreground/30" />
             <p className="font-medium">No holdings yet</p>
             <p className="text-sm text-muted-foreground mt-1 max-w-sm mx-auto">
-              Import a detailed CAMS + KFintech statement and every fund appears here with each
-              purchase behind it. Nothing is typed in by hand.
+              Import a statement and every fund or stock appears here with each trade behind it.
+              Fixed deposits and bank balances are added by hand.
             </p>
-            <button
-              onClick={() => setImportOpen(true)}
-              className="mt-5 inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium"
-            >
-              <FileUp className="w-4 h-4" /> Import a statement
-            </button>
+            <div className="mt-5 flex items-center justify-center gap-2">
+              <button
+                onClick={() => setImportOpen(true)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-primary text-primary-foreground text-sm font-medium"
+              >
+                <FileUp className="w-4 h-4" /> Import a statement
+              </button>
+              {addMenu(true)}
+            </div>
           </div>
         ) : (
           <>
@@ -405,6 +477,20 @@ export default function InvestmentsPage() {
 
             {!isLoading && view && totals && (
               <div className="mb-8 space-y-1 text-2xs text-muted-foreground">
+                {totals.cash !== 0 && (
+                  <p>
+                    Net worth <span className="amount text-foreground">{rupee(totals.netWorth)}</span>: the
+                    value above plus <span className="amount">{rupee(totals.cash)}</span> in bank
+                    balances, which stay out of invested, gain and XIRR.
+                  </p>
+                )}
+                {totals.valueOnlyCount > 0 && (
+                  <p>
+                    {plural(totals.valueOnlyCount, 'balance')} entered by hand{' '}
+                    {totals.valueOnlyCount === 1 ? 'counts' : 'count'} toward value only, since a
+                    balance alone has no contribution history.
+                  </p>
+                )}
                 {totals.realisedGain !== 0 && (
                   <p>
                     Realised so far{' '}
@@ -440,17 +526,29 @@ export default function InvestmentsPage() {
             ) : (
               <div className="space-y-10">
                 {(view?.classes ?? []).map((c) => {
-                  const held = c.holdings.filter((h) => h.units > 0);
-                  const closed = c.holdings.filter((h) => h.units <= 0);
+                  const held = c.holdings.filter((h) => h.held);
+                  const closed = c.holdings.filter((h) => !h.held);
                   const stock = c.key !== 'mutual_fund';
+                  const noun = HOLDING_NOUN[c.key];
                   return (
                     <section key={c.key}>
                       <div className="flex items-baseline justify-between gap-3 border-b border-border/60 pb-1.5">
                         <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground">
-                          {c.label} · {plural(held.length, stock ? 'holding' : 'fund')}
+                          {c.label} · {plural(held.length, noun.held)}
                         </h2>
                         <span className="amount text-sm">{rupee(c.value)}</span>
                       </div>
+                      {c.key === 'fd' && (
+                        <p className="mt-1 text-2xs text-muted-foreground">
+                          Interest accrued to today from each deposit's terms, before TDS
+                        </p>
+                      )}
+                      {c.key === 'bank' && (
+                        <p className="mt-1 text-2xs text-muted-foreground">
+                          Latest balance you entered · in net worth, not in returns
+                        </p>
+                      )}
+                      {PRICED.has(c.key) && (
                       <p className="mt-1 text-2xs text-muted-foreground">
                         Holdings as of{' '}
                         <span className="amount text-foreground">
@@ -468,23 +566,51 @@ export default function InvestmentsPage() {
                         )}
                         {stock && ' · gains are before charges'}
                       </p>
-                      {[...held, ...(showRedeemed ? closed : [])].map((h, i) => (
-                        <FundRow
-                          key={h.assetId}
-                          holding={h}
-                          index={i}
-                          maxValue={maxValue}
-                          expanded={expanded === h.assetId}
-                          onToggle={() => setExpanded(expanded === h.assetId ? null : h.assetId)}
-                        />
-                      ))}
+                      )}
+                      {[...held, ...(showRedeemed ? closed : [])].map((h, i) => {
+                        const shell = {
+                          holding: h,
+                          index: i,
+                          maxValue,
+                          expanded: expanded === h.assetId,
+                          onToggle: () => setExpanded(expanded === h.assetId ? null : h.assetId),
+                        };
+                        if (h.kind === 'fd') {
+                          return (
+                            <FdRow
+                              key={h.assetId}
+                              {...shell}
+                              onEdit={() => {
+                                const draft = fdDraftFrom(h);
+                                if (draft) setFdDialog({ draft, mode: 'edit' });
+                              }}
+                              onClose={(mode) => setClosing({ holding: h, mode })}
+                            />
+                          );
+                        }
+                        if (h.kind === 'cash' || h.valueOnly) {
+                          return (
+                            <BalanceRow
+                              key={h.assetId}
+                              {...shell}
+                              today={today}
+                              onAddBalance={() =>
+                                setBalanceDialog({
+                                  kind: h.kind === 'cash' ? 'bank' : 'epf',
+                                  target: { assetId: h.assetId, name: h.asset.name },
+                                })
+                              }
+                            />
+                          );
+                        }
+                        return <FundRow key={h.assetId} {...shell} />;
+                      })}
                       {closed.length > 0 && (
                         <button
                           onClick={() => setShowRedeemed((v) => !v)}
                           className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary/70 hover:text-primary transition-colors"
                         >
-                          {showRedeemed ? 'Hide' : 'Show'}{' '}
-                          {plural(closed.length, stock ? 'sold holding' : 'fully redeemed fund')}
+                          {showRedeemed ? 'Hide' : 'Show'} {plural(closed.length, noun.closed)}
                         </button>
                       )}
                     </section>
@@ -505,6 +631,33 @@ export default function InvestmentsPage() {
       </div>
 
       <ImportStatementDialog open={importOpen} onOpenChange={setImportOpen} />
+      {fdDialog && (
+        <FdDialog
+          open
+          onOpenChange={(open) => !open && setFdDialog(null)}
+          draft={fdDialog.draft}
+          mode={fdDialog.mode}
+          before={fdDialog.before}
+        />
+      )}
+      {closing && (
+        <FdCloseDialog
+          open
+          onOpenChange={(open) => !open && setClosing(null)}
+          holding={closing.holding}
+          mode={closing.mode}
+          onRenew={(draft, before) => setFdDialog({ draft, mode: 'renew', before })}
+        />
+      )}
+      {balanceDialog && (
+        <BalanceDialog
+          open
+          onOpenChange={(open) => !open && setBalanceDialog(null)}
+          kind={balanceDialog.kind}
+          target={balanceDialog.target}
+          bankAssets={bankAssets}
+        />
+      )}
     </AppLayout>
   );
 }
