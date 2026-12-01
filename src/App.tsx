@@ -21,7 +21,10 @@ import SyncRunDetailPage from "./pages/SyncRunDetailPage";
 import BankAccountsPage from "./pages/BankAccountsPage";
 import CategoriesPage from "./pages/CategoriesPage";
 import BudgetsPage from "./pages/BudgetsPage";
-import InvestmentsPage from "./pages/InvestmentsPage";
+import InvestmentsLayout from "./components/investments/InvestmentsLayout";
+import NetWorthPage from "./pages/investments/NetWorthPage";
+import InvestmentClassPage from "./pages/investments/InvestmentClassPage";
+import InvestmentAssetPage from "./pages/investments/InvestmentAssetPage";
 import GroupsPage from "./pages/GroupsPage";
 import MerchantRulesPage from "./pages/MerchantRulesPage";
 import SubscriptionsPage from "./pages/SubscriptionsPage";
@@ -214,9 +217,13 @@ const App = () => (
 
             <Route path="/investments" element={
               <ProtectedRoute>
-                <InvestmentsPage />
+                <InvestmentsLayout />
               </ProtectedRoute>
-            } />
+            }>
+              <Route index element={<NetWorthPage />} />
+              <Route path=":classSlug" element={<InvestmentClassPage />} />
+              <Route path=":classSlug/:assetId" element={<InvestmentAssetPage />} />
+            </Route>
 
             <Route path="/settings/groups" element={
               <ProtectedRoute>

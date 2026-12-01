@@ -10,6 +10,7 @@ import {
   type AssetTxnType,
   type Holding,
   type LedgerTxn,
+  totalsOf,
   type PortfolioTotals,
 } from '@/lib/investmentMath';
 
@@ -178,12 +179,26 @@ export interface FundHolding extends Holding {
 
 export type AssetClassKey = 'mutual_fund' | 'in_stock' | 'us_stock' | 'fd' | 'epf' | 'crypto' | 'bank';
 
+/** URL segment for each class page. */
+export const CLASS_SLUG: Record<AssetClassKey, string> = {
+  mutual_fund: 'mutual-funds',
+  in_stock: 'indian-stocks',
+  us_stock: 'us-stocks',
+  fd: 'fixed-deposits',
+  epf: 'epf',
+  crypto: 'crypto',
+  bank: 'bank',
+};
+
 export interface AssetClassView {
   key: AssetClassKey;
+  slug: string;
   label: string;
   holdings: FundHolding[];
   /** Rupees, priced holdings only. */
   value: number;
+  /** The same totals as the portfolio's, over this class alone. */
+  totals: PortfolioTotals;
   /** Latest period end among imports that feed this class. */
   holdingsAsOf: string | null;
   /** Newest and oldest price date among holdings still held. */
@@ -398,9 +413,11 @@ export function useInvestments() {
         .sort();
       return {
         key,
+        slug: CLASS_SLUG[key],
         label,
         holdings: members,
         value: members.reduce((sum, h) => sum + (h.value ?? 0), 0),
+        totals: totalsOf(members),
         holdingsAsOf: asOf[asOf.length - 1] ?? null,
         pricesAsOf: priceDates[priceDates.length - 1] ?? null,
         oldestPriceDate: priceDates[0] ?? null,
