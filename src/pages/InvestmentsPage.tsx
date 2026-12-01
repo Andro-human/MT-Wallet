@@ -3,6 +3,7 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { format } from 'date-fns';
 import { ChevronDown, FileUp, Sprout } from 'lucide-react';
 import { AppLayout } from '@/components/layout/AppLayout';
+import { BrokerMailStatus } from '@/components/investments/BrokerMailStatus';
 import { ImportStatementDialog } from '@/components/investments/ImportStatementDialog';
 import {
   useInvestments,
@@ -491,6 +492,14 @@ export default function InvestmentsPage() {
                 })}
               </div>
             )}
+            <BrokerMailStatus
+              usStocks={holdings
+                .filter((h) => h.asset.asset_class === 'us_stock')
+                .map((h) => ({
+                  identityKey: h.asset.identity_key,
+                  label: h.asset.ticker && h.asset.ticker !== h.asset.name ? `${h.asset.ticker} · ${h.asset.name}` : h.asset.name,
+                }))}
+            />
           </>
         )}
       </div>
