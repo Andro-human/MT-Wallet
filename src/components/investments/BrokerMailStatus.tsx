@@ -1,13 +1,23 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { format, formatDistanceToNowStrict } from 'date-fns';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { useBrokerMail, usePickBrokerMailStock, type BrokerMailRow } from '@/hooks/useBrokerMail';
+import {
+  useBrokerMail,
+  useCheckBrokerMailNow,
+  usePickBrokerMailStock,
+  useRetryBrokerMail,
+  type BrokerMailRow,
+} from '@/hooks/useBrokerMail';
 
 interface Props {
   usStocks: { identityKey: string; label: string }[];
 }
 
 const day = (iso: string) => format(new Date(iso), 'd MMM yyyy');
+/** A run lasts at most 5 minutes; stop fast refreshing after this even if no result arrives. */
+const CHECK_TIMEOUT_MS = 6 * 60 * 1000;
+const smallButton =
+  'h-7 px-2.5 rounded-md border border-border text-xs hover:bg-muted/30 disabled:opacity-50 transition-colors';
 
 function describe(row: BrokerMailRow): string {
   const what =
@@ -81,14 +91,38 @@ function Pick({ row, usStocks }: { row: BrokerMailRow; usStocks: Props['usStocks
  * here rather than as a quiet week.
  */
 export function BrokerMailStatus({ usStocks }: Props) {
-  const { data } = useBrokerMail();
+  const [checkingSince, setCheckingSince] = useState<number | null>(null);
+  const { data } = useBrokerMail(checkingSince !== null);
+  const checkNow = useCheckBrokerMailNow();
+  const retry = useRetryBrokerMail();
+
+  const lastRunAt = data?.lastRunAt ? Date.parse(data.lastRunAt) : null;
+  useEffect(() => {
+    if (checkingSince === null) return;
+    if (lastRunAt !== null && lastRunAt >= checkingSince && (data?.pendingCount ?? 0) === 0) {
+      setCheckingSince(null);
+      return;
+    }
+    const timer = setTimeout(() => setCheckingSince(null), checkingSince + CHECK_TIMEOUT_MS - Date.now());
+    return () => clearTimeout(timer);
+  }, [checkingSince, lastRunAt, data?.pendingCount]);
+
   if (!data || (!data.lastSweep && !data.sweepError && data.attention.length === 0)) return null;
+
+  const checking = checkingSince !== null || checkNow.isPending;
+  const startCheck = () =>
+    checkNow.mutate(undefined, { onSuccess: () => setCheckingSince(Date.now()) });
+  const retryRow = (row: BrokerMailRow) =>
+    retry.mutate({ queueId: row.id }, { onSuccess: () => setCheckingSince(Date.now()) });
 
   return (
     <section className="mt-10">
-      <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground border-b border-border/60 pb-1.5">
-        Broker emails
-      </h2>
+      <div className="flex items-end justify-between gap-3 border-b border-border/60 pb-1.5">
+        <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground">Broker emails</h2>
+        <button onClick={startCheck} disabled={checking} className={smallButton}>
+          {checking ? 'Checking...' : 'Check now'}
+        </button>
+      </div>
       <p className="mt-1 text-2xs text-muted-foreground">
         {data.sweepError ? (
           <span className="text-warning">Gmail could not be read on the last try ({data.sweepError}).</span>
@@ -105,12 +139,27 @@ export function BrokerMailStatus({ usStocks }: Props) {
         )}
         {data.pendingCount > 0 && <> · {data.pendingCount} in progress</>}
       </p>
+      {checkNow.isError && <p className="mt-1 text-2xs text-warning">{checkNow.error.message}</p>}
       {data.attention.length > 0 && (
         <ul className="mt-3 space-y-2.5 border-l-2 border-warning pl-3">
           {data.attention.map((row) => (
             <li key={row.id} className="text-sm text-muted-foreground leading-relaxed">
               {describe(row)}
               {row.code === 'unknown_security' && usStocks.length > 0 && <Pick row={row} usStocks={usStocks} />}
+              {row.status === 'failed' && (
+                <div className="mt-1.5 flex items-center gap-2">
+                  <button
+                    onClick={() => retryRow(row)}
+                    disabled={retry.isPending && retry.variables?.queueId === row.id}
+                    className={smallButton}
+                  >
+                    {retry.isPending && retry.variables?.queueId === row.id ? 'Retrying...' : 'Retry'}
+                  </button>
+                  {retry.isError && retry.variables?.queueId === row.id && (
+                    <span className="text-2xs text-warning">{retry.error.message}</span>
+                  )}
+                </div>
+              )}
             </li>
           ))}
         </ul>
