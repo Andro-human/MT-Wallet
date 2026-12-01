@@ -6,6 +6,8 @@
  *  inside the XIRR solver, which produces a rate, not a sum.
  */
 
+import { fdFigures, parseFdTerms, type FdFigures, type FdTerms } from './fdMath';
+
 export type AssetTxnType =
   | 'buy'
   | 'sell'
@@ -17,7 +19,35 @@ export type AssetTxnType =
   | 'reversal'
   | 'contribution'
   | 'interest'
-  | 'fee';
+  | 'fee'
+  | 'fd_close'
+  | 'withdrawal'
+  | 'transfer_in'
+  | 'transfer_out';
+
+/** How an asset is valued.
+ *  units: units x latest price (funds, stocks, crypto).
+ *  fd: the deposit's terms, accrued to the valuation date.
+ *  ledger: the sum of its ledger rows (EPF), or its latest balance entry when it has none.
+ *  cash: its latest balance entry; counts toward net worth, never toward returns. */
+export type ValuationKind = 'units' | 'fd' | 'ledger' | 'cash';
+
+export function valuationKind(assetClass: string | null | undefined): ValuationKind {
+  if (assetClass === 'fd') return 'fd';
+  if (assetClass === 'epf') return 'ledger';
+  if (assetClass === 'bank') return 'cash';
+  return 'units';
+}
+
+export interface AssetInfo {
+  id: string;
+  assetClass: string;
+  /** `assets.terms` as stored. */
+  terms?: unknown;
+}
+
+/** EPF pension (EPS) rows carry this raw type: shown, but outside the balance. */
+export const PENSION_RAW_TYPE = 'pension';
 
 export interface LedgerTxn {
   id: string;
@@ -57,6 +87,8 @@ export interface UnitObservation {
   /** yyyy-MM-dd */
   asOf: string;
   units: number | string | null;
+  /** Rupees. The balance itself for cash and value-only entries. */
+  value?: number | string | null;
   /** Days the source may lag trades: a match with the ledger on any day in
    *  [asOf - lagDays, asOf] counts. 0 when absent. */
   lagDays?: number;
@@ -77,8 +109,34 @@ export interface NativeFigures {
   unrealisedGain: number | null;
 }
 
+export interface FdHoldingFigures extends FdFigures {
+  terms: FdTerms;
+  principal: number;
+  /** Payouts dated on or before the valuation date (or the close date). */
+  received: number;
+  status: 'active' | 'matured' | 'closed';
+  /** Past maturity with a renewal chosen, but no renewed deposit recorded yet. */
+  renewalDue: boolean;
+  /** What closed it: the recorded amount, or the derived maturity amount. */
+  closedAmount: number | null;
+  closedOn: string | null;
+}
+
 export interface Holding {
   assetId: string;
+  kind: ValuationKind;
+  /** Still owned: units left, an open deposit, or a balance on record. */
+  held: boolean;
+  /** yyyy-MM-dd the value is as of: the price date, the valuation date, or the balance date. */
+  valueDate: string | null;
+  /** Value counts, but there is no cost basis, so invested, gains and XIRR leave it out. */
+  valueOnly: boolean;
+  /** Bank cash: in net worth, out of investments and returns. */
+  isCash: boolean;
+  /** Null unless kind is fd and the terms could be read. */
+  fd: FdHoldingFigures | null;
+  /** EPF pension (EPS) contributions, outside value. Null for other classes. */
+  pension: number | null;
   units: number;
   /** FIFO cost of the units still held, in rupees. Null when history is incomplete. */
   invested: number | null;
@@ -110,8 +168,14 @@ export interface Holding {
 }
 
 export interface PortfolioTotals {
-  /** Every priced holding, including ones with incomplete history. */
+  /** Every valued investment, including ones with incomplete history. Excludes bank cash. */
   value: number;
+  /** Bank balances. */
+  cash: number;
+  /** value + cash. */
+  netWorth: number;
+  /** Investments valued from a balance alone, left out of invested, gains and XIRR. */
+  valueOnlyCount: number;
   invested: number;
   unrealisedGain: number;
   realisedGain: number;
@@ -518,6 +582,13 @@ export function computeHolding(
 
   return {
     assetId,
+    kind: 'units',
+    held,
+    valueDate: price?.date ?? null,
+    valueOnly: false,
+    isCash: false,
+    fd: null,
+    pension: null,
     units: unitsNumber(unitsScaled),
     invested: incomplete ? null : rupees(invested),
     value: valuePaise === null ? null : rupees(valuePaise),
@@ -539,13 +610,258 @@ export function computeHolding(
   };
 }
 
+function blankHolding(assetId: string, kind: ValuationKind): Holding {
+  return {
+    assetId,
+    kind,
+    held: false,
+    valueDate: null,
+    valueOnly: false,
+    isCash: kind === 'cash',
+    fd: null,
+    pension: null,
+    units: 0,
+    invested: null,
+    value: null,
+    unrealisedGain: null,
+    realisedGain: null,
+    dividends: 0,
+    charges: 0,
+    xirr: null,
+    native: null,
+    fxRate: null,
+    fxRateDate: null,
+    incompleteHistory: false,
+    price: null,
+    priceDate: null,
+    observedUnits: null,
+    observedAsOf: null,
+    unitsMismatch: false,
+    flows: [],
+  };
+}
+
+/** Sum of each account's most recent balance entry. */
+function latestObservedValue(observations: UnitObservation[]): { paise: bigint; asOf: string } | null {
+  const latest = new Map<string, UnitObservation>();
+  for (const o of observations) {
+    if (o.value === null || o.value === undefined || o.value === '') continue;
+    const seen = latest.get(o.accountRef);
+    if (!seen || o.asOf > seen.asOf) latest.set(o.accountRef, o);
+  }
+  if (latest.size === 0) return null;
+  let paise = 0n;
+  let asOf = '';
+  for (const o of latest.values()) {
+    paise += toPaise(o.value);
+    if (o.asOf > asOf) asOf = o.asOf;
+  }
+  return { paise, asOf };
+}
+
+function withXirr(h: Holding): Holding {
+  const terminal: CashFlow[] =
+    h.held && h.value !== null && h.valueDate !== null ? [{ date: h.valueDate, amount: h.value }] : [];
+  return { ...h, xirr: h.held && h.value === null ? null : xirr([...h.flows, ...terminal]) };
+}
+
+const byDate = (a: CashFlow, b: CashFlow) => a.date.localeCompare(b.date);
+
+/** A fixed deposit from its principal row(s), an optional close row, and its terms. */
+export function computeFdHolding(
+  assetId: string,
+  txns: LedgerTxn[],
+  rawTerms: unknown,
+  asOf: string,
+): Holding {
+  const base = blankHolding(assetId, 'fd');
+  const terms = parseFdTerms(rawTerms);
+  const contributions = txns.filter((t) => t.type === 'contribution');
+  const principalPaise = contributions.reduce((s, t) => s + rupeeAmount(t), 0n);
+  const close = txns
+    .filter((t) => t.type === 'fd_close')
+    .sort((a, b) => b.date.localeCompare(a.date))[0];
+
+  if (!terms || principalPaise <= 0n) {
+    return { ...base, held: !close, valueDate: asOf, incompleteHistory: true };
+  }
+
+  const principal = rupees(principalPaise);
+  const figures = fdFigures(principal, terms, asOf);
+  const deposits: CashFlow[] = contributions.map((t) => ({ date: t.date, amount: -rupees(rupeeAmount(t)) }));
+  const paidBy = (cutoff: string, inclusive: boolean) =>
+    figures.payouts.filter((p) => (inclusive ? p.date <= cutoff : p.date < cutoff));
+  const sumOf = (payouts: CashFlow[]) => payouts.reduce((s, p) => s + toPaise(p.amount), 0n);
+  const fd = (extra: Partial<FdHoldingFigures>): FdHoldingFigures => ({
+    ...figures,
+    terms,
+    principal,
+    received: 0,
+    status: 'active',
+    renewalDue: false,
+    closedAmount: null,
+    closedOn: null,
+    ...extra,
+  });
+
+  if (close) {
+    // The close amount is everything paid that day, so a payout due the same day is inside it.
+    const payouts = paidBy(close.date, false);
+    const closedPaise = abs(rupeeAmount(close));
+    const receivedPaise = sumOf(payouts);
+    return withXirr({
+      ...base,
+      valueDate: close.date,
+      value: 0,
+      invested: 0,
+      unrealisedGain: 0,
+      realisedGain: rupees(closedPaise + receivedPaise - principalPaise),
+      flows: [...deposits, ...payouts, { date: close.date, amount: rupees(closedPaise) }].sort(byDate),
+      fd: fd({
+        received: rupees(receivedPaise),
+        status: 'closed',
+        closedAmount: rupees(closedPaise),
+        closedOn: close.date,
+      }),
+    });
+  }
+
+  if (asOf >= terms.maturityDate) {
+    const payouts = paidBy(terms.maturityDate, true);
+    const receivedPaise = sumOf(payouts);
+    const maturityPaise = toPaise(figures.maturityAmount);
+    if (terms.onMaturity === 'pay') {
+      return withXirr({
+        ...base,
+        valueDate: terms.maturityDate,
+        value: 0,
+        invested: 0,
+        unrealisedGain: 0,
+        realisedGain: rupees(maturityPaise + receivedPaise - principalPaise),
+        flows: [...deposits, ...payouts, { date: terms.maturityDate, amount: figures.maturityAmount }].sort(byDate),
+        fd: fd({
+          received: rupees(receivedPaise),
+          status: 'matured',
+          closedAmount: figures.maturityAmount,
+          closedOn: terms.maturityDate,
+        }),
+      });
+    }
+    const keepsInterest = terms.onMaturity === 'renew_all';
+    const interestPaidPaise = keepsInterest ? 0n : maturityPaise - principalPaise;
+    const valuePaise = keepsInterest ? maturityPaise : principalPaise;
+    const interestFlow: CashFlow[] =
+      interestPaidPaise > 0n ? [{ date: terms.maturityDate, amount: rupees(interestPaidPaise) }] : [];
+    return withXirr({
+      ...base,
+      held: true,
+      valueDate: asOf,
+      value: rupees(valuePaise),
+      invested: principal,
+      unrealisedGain: rupees(valuePaise - principalPaise),
+      realisedGain: rupees(receivedPaise + interestPaidPaise),
+      flows: [...deposits, ...payouts, ...interestFlow].sort(byDate),
+      fd: fd({ received: rupees(receivedPaise), status: 'matured', renewalDue: true }),
+    });
+  }
+
+  const payouts = paidBy(asOf, true);
+  const receivedPaise = sumOf(payouts);
+  const valuePaise = toPaise(figures.accruedValue);
+  return withXirr({
+    ...base,
+    held: true,
+    valueDate: asOf,
+    value: rupees(valuePaise),
+    invested: principal,
+    unrealisedGain: rupees(valuePaise - principalPaise),
+    realisedGain: rupees(receivedPaise),
+    flows: [...deposits, ...payouts].sort(byDate),
+    fd: fd({ received: rupees(receivedPaise) }),
+  });
+}
+
+const PAID_IN: ReadonlySet<AssetTxnType> = new Set(['contribution', 'transfer_in']);
+const PAID_OUT: ReadonlySet<AssetTxnType> = new Set(['withdrawal', 'transfer_out']);
+
+/** A balance kept as a ledger (EPF): value is the sum of its rows, gain is the
+ *  interest credited. With no rows, the latest balance entry stands alone and
+ *  the holding is value-only. A transfer between two imported member IDs
+ *  leaves one as an outflow and enters the other as an inflow, so together
+ *  they cancel in the portfolio. */
+export function computeLedgerHolding(
+  assetId: string,
+  txns: LedgerTxn[],
+  observations: UnitObservation[],
+): Holding {
+  const base = blankHolding(assetId, 'ledger');
+  const pensionPaise = txns
+    .filter((t) => t.rawType === PENSION_RAW_TYPE)
+    .reduce((s, t) => s + rupeeAmount(t), 0n);
+  const own = txns.filter((t) => t.rawType !== PENSION_RAW_TYPE);
+  const pension = txns.length > own.length ? rupees(pensionPaise) : null;
+
+  if (own.length === 0) {
+    const observed = latestObservedValue(observations);
+    if (!observed) return { ...base, pension };
+    return {
+      ...base,
+      pension,
+      held: observed.paise > 0n,
+      valueOnly: true,
+      valueDate: observed.asOf,
+      value: rupees(observed.paise),
+    };
+  }
+
+  let balance = 0n;
+  let interest = 0n;
+  const flows: CashFlow[] = [];
+  let lastDate = '';
+  for (const t of own) {
+    const amount = rupeeAmount(t);
+    balance += amount;
+    if (t.date > lastDate) lastDate = t.date;
+    if (t.type === 'interest') interest += amount;
+    else if (PAID_IN.has(t.type) && amount !== 0n) flows.push({ date: t.date, amount: -rupees(abs(amount)) });
+    else if (PAID_OUT.has(t.type) && amount !== 0n) flows.push({ date: t.date, amount: rupees(abs(amount)) });
+  }
+  const observedAsOf = observations.reduce((d, o) => (o.asOf > d ? o.asOf : d), '');
+  const valueDate = observedAsOf > lastDate ? observedAsOf : lastDate;
+
+  return withXirr({
+    ...base,
+    pension,
+    held: balance > 0n,
+    valueDate,
+    value: rupees(balance),
+    invested: rupees(balance - interest),
+    unrealisedGain: rupees(interest),
+    realisedGain: 0,
+    flows: flows.sort(byDate),
+  });
+}
+
+/** A bank balance: its latest entry per account. */
+export function computeCashHolding(assetId: string, observations: UnitObservation[]): Holding {
+  const base = blankHolding(assetId, 'cash');
+  const observed = latestObservedValue(observations);
+  if (!observed) return base;
+  return { ...base, held: true, valueDate: observed.asOf, value: rupees(observed.paise) };
+}
+
 /** Every asset's holding plus portfolio totals. Assets with incomplete history
- *  count toward value only. */
+ *  count toward value only; bank cash counts toward net worth only.
+ *  Without `assets`, every asset is valued by units and price. */
 export function computePortfolio(input: {
   transactions: LedgerTxn[];
   prices: LatestPrice[];
   observations?: UnitObservation[];
+  assets?: AssetInfo[];
+  /** yyyy-MM-dd that deposits are accrued to. Today when absent. */
+  asOf?: string;
 }): Portfolio {
+  const asOf = input.asOf ?? new Date().toISOString().slice(0, 10);
   const txnsByAsset = new Map<string, LedgerTxn[]>();
   for (const t of input.transactions) {
     const list = txnsByAsset.get(t.assetId) ?? [];
@@ -559,26 +875,55 @@ export function computePortfolio(input: {
     list.push(o);
     obsByAsset.set(o.assetId, list);
   }
+  const infoById = new Map((input.assets ?? []).map((a) => [a.id, a]));
 
-  const holdings = [...txnsByAsset.entries()]
-    .map(([assetId, txns]) =>
-      computeHolding(assetId, txns, priceByAsset.get(assetId) ?? null, obsByAsset.get(assetId)),
-    )
+  // Unit-priced assets need ledger rows; the other kinds can be valued from
+  // terms or balance entries alone.
+  const assetIds = new Set(txnsByAsset.keys());
+  for (const a of input.assets ?? []) {
+    if (valuationKind(a.assetClass) !== 'units') assetIds.add(a.id);
+  }
+
+  const holdings = [...assetIds]
+    .map((assetId) => {
+      const info = infoById.get(assetId);
+      const txns = txnsByAsset.get(assetId) ?? [];
+      const observations = obsByAsset.get(assetId) ?? [];
+      switch (valuationKind(info?.assetClass)) {
+        case 'fd':
+          return computeFdHolding(assetId, txns, info?.terms, asOf);
+        case 'ledger':
+          return computeLedgerHolding(assetId, txns, observations);
+        case 'cash':
+          return computeCashHolding(assetId, observations);
+        default:
+          return computeHolding(assetId, txns, priceByAsset.get(assetId) ?? null, observations);
+      }
+    })
     .sort((a, b) => (b.value ?? 0) - (a.value ?? 0) || b.units - a.units);
 
   let value = 0n;
+  let cash = 0n;
   let invested = 0n;
   let unrealised = 0n;
   let realised = 0n;
   let excludedCount = 0;
   let unpricedCount = 0;
+  let valueOnlyCount = 0;
   let xirrComputable = true;
   const flows: CashFlow[] = [];
 
   for (const h of holdings) {
-    const held = h.units > UNIT_TOLERANCE;
+    if (h.isCash) {
+      if (h.value !== null) cash += toPaise(h.value);
+      continue;
+    }
     if (h.value !== null) value += toPaise(h.value);
-    if (held && h.value === null) unpricedCount += 1;
+    if (h.held && h.value === null) unpricedCount += 1;
+    if (h.valueOnly) {
+      valueOnlyCount += 1;
+      continue;
+    }
     if (h.incompleteHistory) {
       excludedCount += 1;
       continue;
@@ -587,9 +932,9 @@ export function computePortfolio(input: {
     realised += toPaise(h.realisedGain);
     if (h.unrealisedGain !== null) unrealised += toPaise(h.unrealisedGain);
     flows.push(...h.flows);
-    if (held) {
-      if (h.value === null || h.priceDate === null) xirrComputable = false;
-      else flows.push({ date: h.priceDate, amount: h.value });
+    if (h.held) {
+      if (h.value === null || h.valueDate === null) xirrComputable = false;
+      else flows.push({ date: h.valueDate, amount: h.value });
     }
   }
 
@@ -597,6 +942,9 @@ export function computePortfolio(input: {
     holdings,
     totals: {
       value: rupees(value),
+      cash: rupees(cash),
+      netWorth: rupees(value + cash),
+      valueOnlyCount,
       invested: rupees(invested),
       unrealisedGain: rupees(unrealised),
       realisedGain: rupees(realised),
