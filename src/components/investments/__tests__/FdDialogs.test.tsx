@@ -6,9 +6,6 @@ import type { FdForm, ManualRequest } from '@/hooks/useManualInvestments';
 const mutateAsync = vi.fn();
 const toast = vi.fn();
 
-vi.mock('@/hooks/useBankAccounts', () => ({
-  useBankAccounts: () => ({ data: [{ bankName: 'Example Bank' }] }),
-}));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
 vi.mock('@/hooks/useProfile', () => ({ useProfile: () => ({ data: { api_key: 'test-key' } }) }));
 vi.mock('@/hooks/useManualInvestments', async (importOriginal) => ({
@@ -18,14 +15,14 @@ vi.mock('@/hooks/useManualInvestments', async (importOriginal) => ({
 
 const draft: FdForm = {
   asset_id: '11111111-1111-4111-8111-111111111111',
-  bank: 'Example Bank',
+  bank: 'Kotak Mahindra Bank',
   principal: 100000,
   start_date: '2025-01-01',
   maturity_date: '2026-01-01',
   rate: 7,
   interest: 'cumulative',
   frequency: 'quarterly',
-  day_basis: '365',
+  convention: 'kotak',
   on_maturity: 'pay',
 };
 
@@ -62,7 +59,11 @@ describe('FdDialog', () => {
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
     const [requests] = mutateAsync.mock.calls[0];
     expect(requests[0]).toBe(close);
-    expect(requests[1]).toMatchObject({ method: 'PUT', path: '/fd', body: { principal: 100000, rate: 7 } });
+    expect(requests[1]).toMatchObject({
+      method: 'PUT',
+      path: '/fd',
+      body: { principal: 100000, rate: 7, convention: 'kotak', bank: 'Kotak Mahindra Bank' },
+    });
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

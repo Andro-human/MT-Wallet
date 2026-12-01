@@ -580,10 +580,7 @@ export default function InvestmentsPage() {
                             <FdRow
                               key={h.assetId}
                               {...shell}
-                              onEdit={() => {
-                                const draft = fdDraftFrom(h);
-                                if (draft) setFdDialog({ draft, mode: 'edit' });
-                              }}
+                              onEdit={() => setFdDialog({ draft: fdDraftFrom(h), mode: 'edit' })}
                               onClose={(mode) => setClosing({ holding: h, mode })}
                             />
                           );
