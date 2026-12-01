@@ -408,7 +408,7 @@ const IMPORT_ERROR_TEXT: Record<ImportErrorCode, string> = {
   bad_password: 'That password did not open the file. Check it and try again.',
   unreadable: 'This file could not be read as a statement PDF.',
   unsupported:
-    'This file is not one that can be imported: a detailed CAMS + KFintech statement, a Groww contract note, an EPF passbook, a Groww stock order history or holdings file, or an INDmoney trades or holdings report.',
+    'This file is not one that can be imported: a detailed CAMS + KFintech statement, a Groww contract note, an EPF passbook, a Groww stock order history or holdings file, an INDmoney trades or holdings report, or a CoinDCX trade report.',
   fx_unavailable: 'The USD/INR rates for these trades could not be fetched. Nothing was imported; try again later.',
   unsupported_layout: "This contract note's layout is not supported yet. Nothing was imported.",
   unsupported_day: 'This kind of trading day is not supported yet. Nothing was imported.',
