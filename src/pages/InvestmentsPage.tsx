@@ -319,6 +319,12 @@ function FundRow({
           closed at <span className="amount">{units(h.observedUnits)}</span>.
         </p>
       )}
+      {h.balanceMismatch && (
+        <p className="mt-1.5 text-2xs text-warning">
+          The stored rows do not add up to the passbook balance{h.valueDate ? ` of ${day(h.valueDate)}` : ''}.
+          Import the latest passbook again to replace them.
+        </p>
+      )}
       {h.incompleteHistory && (
         <p className="mt-1.5 text-2xs text-muted-foreground">
           History is incomplete: units were sold that no imported purchase accounts for. Value
