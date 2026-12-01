@@ -11,6 +11,7 @@ export interface ExtractedPreview {
   account_last4: string | null;
   bank_name: string | null;
   reference_id: string | null;
+  available_balance?: number | null;
   category_slug: string | null;
 }
 
@@ -20,6 +21,7 @@ export interface ManualFields {
   merchant?: string | null;
   account_last4?: string | null;
   bank_name?: string | null;
+  available_balance?: number | null;
   category_slug?: string | null;
   transacted_at?: string;
   notes?: string | null;

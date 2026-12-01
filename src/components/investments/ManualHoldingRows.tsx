@@ -249,6 +249,9 @@ export function FdRow({
   );
 }
 
+const smsTime = (iso: string) =>
+  new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', hour12: false });
+
 export function BalanceRow({
   holding: h,
   index,
@@ -293,7 +296,10 @@ export function BalanceRow({
         </div>
         <div className="mt-1 text-2xs text-muted-foreground">
           {h.valueDate ? (
-            <span className={cn('amount', stale && 'text-warning')}>as of {day(h.valueDate)}</span>
+            <span className={cn('amount', stale && 'text-warning')}>
+              as of {day(h.valueDate)}
+              {h.valueFromSms && h.smsBalance && ` · from ${h.smsBalance.bank ?? 'bank'} SMS at ${smsTime(h.smsBalance.at)}`}
+            </span>
           ) : (
             <span>no balance entered yet</span>
           )}
@@ -322,6 +328,10 @@ export function BalanceRow({
                       disabled={entry.isPending}
                       onConfirm={() => run(manualRequests.deleteBalance(h.assetId, b.as_of), 'Balance removed')}
                     />
+                  ) : b.source_kind === 'sms' ? (
+                    <span className="text-2xs text-muted-foreground" title="Read from the bank's SMS">
+                      SMS {b.created_at ? smsTime(b.created_at) : ''}
+                    </span>
                   ) : (
                     <span />
                   )}
