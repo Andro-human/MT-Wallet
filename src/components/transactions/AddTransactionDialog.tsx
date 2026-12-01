@@ -144,8 +144,10 @@ export function AddTransactionDialog({ open, onOpenChange, smsContext }: AddTran
   const reclassify = useMarkAsTransaction(smsContext?.runId);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewWarning, setPreviewWarning] = useState<string | null>(null);
+  const [smsBalance, setSmsBalance] = useState<number | null>(null);
 
   useEffect(() => {
+    setSmsBalance(null);
     if (!open || !smsContext) {
       setPreviewWarning(null);
       return;
@@ -166,6 +168,7 @@ export function AddTransactionDialog({ open, onOpenChange, smsContext }: AddTran
         const previewRes = res as Extract<typeof res, { committed: false }>;
         const p = previewRes.preview;
 
+        setSmsBalance(p.available_balance ?? null);
         if (p.amount != null) setAmount(String(p.amount));
         if (p.direction) setDirection(p.direction);
         if (p.merchant) setMerchant(p.merchant);
@@ -265,6 +268,7 @@ export function AddTransactionDialog({ open, onOpenChange, smsContext }: AddTran
             merchant: canonicalMerchant,
             account_last4: accountLast4 || null,
             bank_name: bankName || null,
+            available_balance: smsBalance,
             category_slug: resolvedCategorySlug,
             transacted_at: transactedAt.toISOString(),
             notes: notes.trim() || null,
