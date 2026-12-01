@@ -58,6 +58,7 @@ function buildView(): InvestmentsView {
       amount: t.amount,
     })),
     prices: [{ assetId: 'fund-a', date: '2026-11-30', price: 110, currency: 'INR', inrPerUnit: null, rateDate: null }],
+    previousPrices: [{ assetId: 'fund-a', date: '2026-11-28', price: 105, currency: 'INR', inrPerUnit: null, rateDate: null }],
     observations: [{ assetId: 'bank-a', accountRef: '', asOf: '2026-11-30', units: null, value: 50000 }],
   });
   const holdings: FundHolding[] = portfolio.holdings.map((h) => ({
@@ -129,6 +130,14 @@ describe('net worth page', () => {
     expect(screen.getByRole('link', { name: /Mutual funds/ })).toHaveAttribute('href', '/investments/mutual-funds');
     expect(screen.getByText('Example Bank')).toBeInTheDocument();
     expect(screen.queryByText(/realised/i)).not.toBeInTheDocument();
+  });
+
+  it("shows today's move and links the top gainer to its instrument page", () => {
+    at('/investments');
+    expect(screen.getByRole('heading', { name: 'Today' })).toBeInTheDocument();
+    expect(view.totals.dayChange?.amount).toBe(300 * 5);
+    expect(screen.getByRole('link', { name: /Example Index Fund/ })).toHaveAttribute('href', '/investments/mutual-funds/fund-a');
+    expect(screen.getByText('None since the last prices')).toBeInTheDocument();
   });
 });
 

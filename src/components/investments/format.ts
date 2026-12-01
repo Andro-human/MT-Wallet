@@ -18,6 +18,11 @@ export const marketPrice = (n: number) =>
   Math.abs(n) >= 1
     ? n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
     : n.toLocaleString('en-IN', { maximumSignificantDigits: 4 });
+/** The 1D window's start: "since yesterday" or "since 28 Nov". */
+export const since = (d: string, today = new Date()) => {
+  const yesterday = format(new Date(today.getTime() - 86_400_000), 'yyyy-MM-dd');
+  return d === yesterday ? 'since yesterday' : `since ${format(new Date(`${d}T12:00:00`), 'd MMM')}`;
+};
 export const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 export const dollars = (n: number) =>
   `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;

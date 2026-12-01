@@ -93,6 +93,7 @@ interface InvestmentData {
   transactions: AssetTransactionRow[];
   observations: ObservationRow[];
   prices: LatestPriceRow[];
+  recentPrices: Omit<LatestPriceRow, 'source'>[];
   fxRates: FxRateRow[];
   imports: StatementImportRow[];
   smsBalances: SmsBalanceRow[];
@@ -230,9 +231,9 @@ export function useInvestments() {
     queryKey: [KEY, user?.id],
     queryFn: async (): Promise<InvestmentData> => {
       if (!user) {
-        return { assets: [], transactions: [], observations: [], prices: [], fxRates: [], imports: [], smsBalances: [], accountAliases: [] };
+        return { assets: [], transactions: [], observations: [], prices: [], recentPrices: [], fxRates: [], imports: [], smsBalances: [], accountAliases: [] };
       }
-      const [assets, transactions, observations, prices, fxRates, imports, smsBalances, accountAliases] = await Promise.all([
+      const [assets, transactions, observations, prices, recentPrices, fxRates, imports, smsBalances, accountAliases] = await Promise.all([
         fetchAll<AssetRow>(() =>
           db
             .from('assets')
@@ -265,6 +266,15 @@ export function useInvestments() {
             .select('asset_id, price_date, price, currency, source')
             .order('asset_id', { ascending: true }),
         ),
+        // The previous price for the 1D change; RLS limits it to the owner's assets.
+        fetchAll<Omit<LatestPriceRow, 'source'>>(() =>
+          db
+            .from('asset_prices')
+            .select('asset_id, price_date, price, currency')
+            .gte('price_date', new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10))
+            .order('asset_id', { ascending: true })
+            .order('price_date', { ascending: true }),
+        ),
         // Only the last few weeks: a price is valued at the rate on or before its date.
         fetchAll<FxRateRow>(() =>
           db
@@ -286,7 +296,7 @@ export function useInvestments() {
         fetchSmsBalances(user.id),
         fetchAccountAliases(user.id),
       ]);
-      return { assets, transactions, observations, prices, fxRates, imports, smsBalances, accountAliases };
+      return { assets, transactions, observations, prices, recentPrices, fxRates, imports, smsBalances, accountAliases };
     },
     enabled: !!user,
   });
@@ -331,21 +341,30 @@ export function useInvestments() {
       ...[...smsInUse].map(([assetId, sms]) => smsObservation(assetId, sms)),
     ];
 
+    const priced = (p: Omit<LatestPriceRow, 'source'>) => {
+      const rate = p.currency === 'INR' ? null : rateFor(data.fxRates, p.currency, p.price_date);
+      return {
+        assetId: p.asset_id,
+        date: p.price_date,
+        price: p.price,
+        currency: p.currency,
+        inrPerUnit: rate?.inr_per_unit ?? null,
+        rateDate: rate?.rate_date ?? null,
+      };
+    };
+    const latestDate = new Map(data.prices.map((p) => [p.asset_id, p.price_date]));
+    const previous = new Map<string, Omit<LatestPriceRow, 'source'>>();
+    for (const p of data.recentPrices) {
+      const latest = latestDate.get(p.asset_id);
+      if (latest && p.price_date < latest) previous.set(p.asset_id, p);
+    }
+
     const portfolio = computePortfolio({
       asOf: format(new Date(), 'yyyy-MM-dd'),
       assets: data.assets.map((a) => ({ id: a.id, assetClass: a.asset_class, terms: a.terms })),
       transactions: ledgerTxns,
-      prices: data.prices.map((p) => {
-        const rate = p.currency === 'INR' ? null : rateFor(data.fxRates, p.currency, p.price_date);
-        return {
-          assetId: p.asset_id,
-          date: p.price_date,
-          price: p.price,
-          currency: p.currency,
-          inrPerUnit: rate?.inr_per_unit ?? null,
-          rateDate: rate?.rate_date ?? null,
-        };
-      }),
+      prices: data.prices.map(priced),
+      previousPrices: [...previous.values()].map(priced),
       observations: valuedObservations.map((o) => ({
         assetId: o.asset_id,
         accountRef: o.account_ref,

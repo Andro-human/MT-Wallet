@@ -87,9 +87,10 @@ export default function InvestmentAssetPage() {
             invested={counted && h.held ? h.invested : null}
             returns={counted && h.held ? h.unrealisedGain : null}
             xirr={counted ? h.xirr : null}
+            day={h.held ? h.dayChange : null}
           />
           <div className="mb-8">
-            <HoldingFacts holding={h} />
+            <HoldingFacts holding={h} showDay={false} />
           </div>
           <section>
             <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground border-b border-border/60 pb-1.5 mb-1">
