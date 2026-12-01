@@ -12,7 +12,7 @@ interface SampleFd {
   rate: number;
   interest: string;
   frequency?: string;
-  day_basis?: string;
+  convention: string;
   principal: number;
   /** As printed on the bank's advice or calculator. */
   maturity_amount: number;

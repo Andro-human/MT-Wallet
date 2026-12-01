@@ -25,6 +25,7 @@ const fdTerms = (over: Record<string, unknown> = {}) => ({
   rate: 7,
   interest: 'cumulative',
   frequency: 'quarterly',
+  convention: 'kotak',
   ...over,
 });
 
@@ -91,20 +92,20 @@ describe('computeFdHolding', () => {
     const h = computeFdHolding('a', [principal()], fdTerms({ interest: 'payout' }), '2025-08-01');
     expect(h.value).toBe(100000);
     expect(h.unrealisedGain).toBe(0);
-    expect(h.realisedGain).toBe(3500);
-    expect(h.fd?.received).toBe(3500);
+    expect(h.realisedGain).toBe(3471.24);
+    expect(h.fd?.received).toBe(3471.24);
     expect(h.flows).toEqual([
       { date: '2025-01-01', amount: -100000 },
-      { date: '2025-04-01', amount: 1750 },
-      { date: '2025-07-01', amount: 1750 },
+      { date: '2025-04-01', amount: 1726.03 },
+      { date: '2025-07-01', amount: 1745.21 },
     ]);
   });
 
   it('leaves out a payout due on the close date, which the close amount already holds', () => {
     const close = txn({ type: 'fd_close', date: '2025-07-01', amount: -101750 });
     const h = computeFdHolding('a', [principal(), close], fdTerms({ interest: 'payout' }), '2026-01-01');
-    expect(h.fd?.received).toBe(1750);
-    expect(h.realisedGain).toBe(3500);
+    expect(h.fd?.received).toBe(1726.03);
+    expect(h.realisedGain).toBe(3476.03);
   });
 
   it('marks a deposit with unreadable terms or no principal as incomplete', () => {

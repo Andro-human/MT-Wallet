@@ -186,7 +186,7 @@ export function FdRow({
                     {bank ? `${bank} · ` : ''}from {day(fd.terms.startDate)} to {day(fd.terms.maturityDate)} ·{' '}
                     {INTEREST_TEXT[fd.terms.interest]}
                     {fd.terms.interest !== 'simple' && !fd.shortTenure && `, ${FREQUENCY_TEXT[fd.terms.frequency]}`}
-                    {fd.shortTenure && fd.terms.interest === 'cumulative' && ', simple (under 6 months)'} ·{' '}
+                    {fd.shortTenure && fd.terms.interest === 'cumulative' && `, simple (under ${fd.terms.convention.simpleBelowDays} days)`} ·{' '}
                     {ON_MATURITY_TEXT[fd.terms.onMaturity]}
                   </p>
                   <p>
