@@ -337,6 +337,8 @@ export interface ImportPreviewFund {
   short: boolean;
   new_count: number;
   existing_count: number;
+  /** Stored rows from a less exact source that this file replaces. */
+  upgrade_count: number;
 }
 
 export interface ImportPreview {
@@ -345,6 +347,7 @@ export interface ImportPreview {
   funds: ImportPreviewFund[];
   new_count: number;
   existing_count: number;
+  upgrade_count: number;
   refusals: ImportRefusal[];
   /** Shown but never block the import. */
   notes: ImportRefusal[];
@@ -366,6 +369,10 @@ export type ImportErrorCode =
   | 'invalid_request'
   | 'refused'
   | 'fx_unavailable'
+  | 'unsupported_layout'
+  | 'unsupported_day'
+  | 'no_stock_trades'
+  | 'checks_failed'
   | 'unauthorized'
   | 'too_large'
   | 'network'
@@ -377,6 +384,10 @@ const IMPORT_ERROR_TEXT: Record<ImportErrorCode, string> = {
   unsupported:
     'This file is not one that can be imported: a detailed CAMS + KFintech statement, a Groww stock order history or holdings file, or an INDmoney trades or holdings report.',
   fx_unavailable: 'The USD/INR rates for these trades could not be fetched. Nothing was imported; try again later.',
+  unsupported_layout: "This contract note's layout is not supported yet. Nothing was imported.",
+  unsupported_day: 'This kind of trading day is not supported yet. Nothing was imported.',
+  no_stock_trades: 'This contract note has no stock trades, so there is nothing to import.',
+  checks_failed: 'This contract note does not add up. Nothing was imported.',
   invalid_request: 'The file did not reach the server intact. Choose it again and retry.',
   refused: 'The statement was read but cannot be imported.',
   unauthorized: 'The server rejected your API key. Check it in Settings.',
@@ -389,8 +400,8 @@ export class StatementImportError extends Error {
   code: ImportErrorCode;
   refusals: ImportRefusal[];
 
-  constructor(code: ImportErrorCode, refusals: ImportRefusal[] = []) {
-    super(IMPORT_ERROR_TEXT[code]);
+  constructor(code: ImportErrorCode, refusals: ImportRefusal[] = [], message?: string) {
+    super(message ?? IMPORT_ERROR_TEXT[code]);
     this.name = 'StatementImportError';
     this.code = code;
     this.refusals = refusals;
@@ -412,6 +423,9 @@ function fileToBase64(file: File): Promise<string> {
   });
 }
 
+/** The server's wording for these names the failed check; it never quotes the document. */
+const CONTRACT_NOTE_CODES = ['unsupported_layout', 'unsupported_day', 'no_stock_trades', 'checks_failed'];
+
 const KNOWN_CODES: ReadonlySet<string> = new Set([
   'bad_password',
   'unreadable',
@@ -419,6 +433,7 @@ const KNOWN_CODES: ReadonlySet<string> = new Set([
   'invalid_request',
   'refused',
   'fx_unavailable',
+  ...CONTRACT_NOTE_CODES,
 ]);
 
 async function postStatement<T>(
@@ -447,7 +462,8 @@ async function postStatement<T>(
   if (res.status === 401) throw new StatementImportError('unauthorized');
   const refusals: ImportRefusal[] = Array.isArray(json.refusals) ? json.refusals : [];
   const code = KNOWN_CODES.has(json.code) ? (json.code as ImportErrorCode) : 'unknown';
-  throw new StatementImportError(code, refusals);
+  const serverText = CONTRACT_NOTE_CODES.includes(code) && typeof json.error === 'string' ? json.error : undefined;
+  throw new StatementImportError(code, refusals, serverText);
 }
 
 interface StatementUpload {
