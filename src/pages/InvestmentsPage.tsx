@@ -34,8 +34,10 @@ const rupee = (n: number) => formatINR(Math.round(n), false);
 const signedRupee = (n: number) => `${n > 0 ? '+' : ''}${rupee(n)}`;
 const percent = (rate: number) => `${rate > 0 ? '+' : ''}${(rate * 100).toFixed(1)}%`;
 const xirrPercent = (rate: number) => `${rate > 0 ? '+' : ''}${(rate * 100).toFixed(2)}%`;
-const units = (n: number) =>
-  n.toLocaleString('en-IN', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+const units = (n: number, places = 3) =>
+  n.toLocaleString('en-IN', { minimumFractionDigits: places, maximumFractionDigits: places });
+/** Coins are exact to 8 decimals; funds and shares read at 3. */
+const unitPlaces = (assetClass: string) => (assetClass === 'crypto' ? 8 : 3);
 const navPrice = (n: number) =>
   n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
@@ -117,7 +119,7 @@ function Stat({
   );
 }
 
-function Ledger({ rows }: { rows: AssetTransactionRow[] }) {
+function Ledger({ rows, places }: { rows: AssetTransactionRow[]; places: number }) {
   const [limit, setLimit] = useState(LEDGER_PAGE);
   return (
     <div className="mt-2 pl-3 border-l border-border/50">
@@ -136,7 +138,7 @@ function Ledger({ rows }: { rows: AssetTransactionRow[] }) {
           <span className="amount text-muted-foreground">{day(t.txn_date)}</span>
           <span className="text-muted-foreground truncate">{typeLabel(t)}</span>
           <span className="hidden sm:block amount text-right text-muted-foreground">
-            {t.units !== null ? units(t.units) : ''}
+            {t.units !== null ? units(t.units, places) : ''}
           </span>
           <span className="hidden sm:block amount text-right text-muted-foreground">
             {t.price !== null ? (t.currency === 'USD' ? `$${navPrice(t.price)}` : navPrice(t.price)) : ''}
@@ -150,7 +152,7 @@ function Ledger({ rows }: { rows: AssetTransactionRow[] }) {
           </span>
           {t.units !== null && (
             <span className="sm:hidden col-span-3 amount text-2xs text-muted-foreground">
-              {units(t.units)} units{t.price !== null ? ` at ${navPrice(t.price)}` : ''}
+              {units(t.units, places)} units{t.price !== null ? ` at ${navPrice(t.price)}` : ''}
             </span>
           )}
         </div>
@@ -187,6 +189,8 @@ function FundRow({
   const gainPct =
     h.unrealisedGain !== null && h.invested ? h.unrealisedGain / h.invested : null;
   const isStock = h.asset.asset_class !== 'mutual_fund';
+  const isCrypto = h.asset.asset_class === 'crypto';
+  const places = unitPlaces(h.asset.asset_class);
   const native = h.native;
   const avgCost =
     held && native?.invested != null
@@ -237,7 +241,7 @@ function FundRow({
         <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
           <span className="amount">
             {held
-              ? `${units(h.units)} ${isStock ? 'shares' : 'units'}`
+              ? `${units(h.units, places)} ${isCrypto ? 'coins' : isStock ? 'shares' : 'units'}`
               : isStock
                 ? 'all sold'
                 : 'fully redeemed'}
@@ -315,8 +319,8 @@ function FundRow({
       {h.unitsMismatch && h.observedUnits !== null && h.observedAsOf && (
         <p className="mt-1.5 text-2xs text-warning">
           Units do not match the statement: the ledger adds up to{' '}
-          <span className="amount">{units(h.units)}</span>, the statement of {day(h.observedAsOf)}{' '}
-          closed at <span className="amount">{units(h.observedUnits)}</span>.
+          <span className="amount">{units(h.units, places)}</span>, the statement of {day(h.observedAsOf)}{' '}
+          closed at <span className="amount">{units(h.observedUnits, places)}</span>.
         </p>
       )}
       {h.balanceMismatch && (
@@ -346,7 +350,7 @@ function FundRow({
             transition={{ duration: 0.18 }}
             className="overflow-hidden"
           >
-            <Ledger rows={h.ledger} />
+            <Ledger rows={h.ledger} places={places} />
           </motion.div>
         )}
       </AnimatePresence>
@@ -588,7 +592,7 @@ export default function InvestmentsPage() {
                       )}
                       {PRICED.has(c.key) && (
                       <p className="mt-1 text-2xs text-muted-foreground">
-                        Holdings as of{' '}
+                        {c.key === 'crypto' ? 'Trades as of' : 'Holdings as of'}{' '}
                         <span className="amount text-foreground">
                           {c.holdingsAsOf ? day(c.holdingsAsOf) : 'unknown'}
                         </span>

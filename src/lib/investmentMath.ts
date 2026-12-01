@@ -201,6 +201,12 @@ const MONEY_DECIMALS = 2;
 /** Units reconcile within 0.001 (PLAN-investments.md). */
 export const UNIT_TOLERANCE = 0.001;
 const UNIT_TOLERANCE_SCALED = 100_000n;
+/** 0.001 BTC is worth thousands of rupees; 0.000001 absorbs CoinDCX's sub-8-decimal instant quantities rounded per trade. */
+const CRYPTO_TOLERANCE_SCALED = 100n;
+
+/** Units below this are treated as zero, and unit counts this close as equal. */
+export const unitToleranceFor = (assetClass: string | null | undefined) =>
+  assetClass === 'crypto' ? CRYPTO_TOLERANCE_SCALED : UNIT_TOLERANCE_SCALED;
 
 const STAMP_DUTY = 'STAMP_DUTY_TAX';
 
@@ -336,7 +342,7 @@ function consume(lots: Lot[], want: bigint, from: 'oldest' | 'newest') {
 
 // Lots are kept per account_ref: a redemption from one folio cannot consume
 // units bought in another.
-function walkAccount(txns: LedgerTxn[], amountOf: AmountOf): AccountResult {
+function walkAccount(txns: LedgerTxn[], amountOf: AmountOf, tolerance: bigint): AccountResult {
   const ordered = txns
     .map((t, i) => ({ t, i }))
     .sort(
@@ -373,7 +379,7 @@ function walkAccount(txns: LedgerTxn[], amountOf: AmountOf): AccountResult {
       const proceeds = abs(amount);
       if (units < 0n) {
         const { cost, shortfall } = consume(out.lots, -units, 'oldest');
-        if (shortfall > UNIT_TOLERANCE_SCALED) out.incomplete = true;
+        if (shortfall > tolerance) out.incomplete = true;
         out.realised += proceeds - cost;
       }
       if (proceeds !== 0n) out.flows.push({ date: t.date, paise: proceeds });
@@ -384,7 +390,7 @@ function walkAccount(txns: LedgerTxn[], amountOf: AmountOf): AccountResult {
     } else if (t.type === 'reversal') {
       if (units < 0n) {
         const { shortfall } = consume(out.lots, -units, 'newest');
-        if (shortfall > UNIT_TOLERANCE_SCALED) out.incomplete = true;
+        if (shortfall > tolerance) out.incomplete = true;
       } else if (units > 0n) {
         out.lots.push({ units, cost: amount > 0n ? amount : 0n });
       }
@@ -477,12 +483,13 @@ const shiftDate = (date: string, days: number) =>
 function agreesWithObservation(
   txns: LedgerTxn[],
   observed: { units: number; asOf: string; lagDays: number },
+  tolerance: bigint,
 ): boolean {
   const target = toUnits(observed.units);
   for (let back = 0; back <= observed.lagDays; back++) {
     const cut = shiftDate(observed.asOf, -back);
     const units = txns.reduce((sum, t) => (t.date <= cut ? sum + toUnits(t.units) : sum), 0n);
-    if (abs(units - target) <= UNIT_TOLERANCE_SCALED) return true;
+    if (abs(units - target) <= tolerance) return true;
   }
   return false;
 }
@@ -494,7 +501,7 @@ const rupeeAmount: AmountOf = (t) =>
   toPaise(t.amountInr !== null && t.amountInr !== undefined && t.amountInr !== '' ? t.amountInr : t.amount);
 const nativeAmount: AmountOf = (t) => toPaise(t.amount);
 
-function walkAll(byAccount: Map<string, LedgerTxn[]>, amountOf: AmountOf) {
+function walkAll(byAccount: Map<string, LedgerTxn[]>, amountOf: AmountOf, tolerance: bigint) {
   let invested = 0n;
   let realised = 0n;
   let dividends = 0n;
@@ -502,7 +509,7 @@ function walkAll(byAccount: Map<string, LedgerTxn[]>, amountOf: AmountOf) {
   let incomplete = false;
   const flows: { date: string; paise: bigint }[] = [];
   for (const accountTxns of byAccount.values()) {
-    const r = walkAccount(accountTxns, amountOf);
+    const r = walkAccount(accountTxns, amountOf, tolerance);
     invested += r.lots.reduce((s, l) => s + l.cost, 0n);
     realised += r.realised;
     dividends += r.dividends;
@@ -519,6 +526,7 @@ export function computeHolding(
   txns: LedgerTxn[],
   price: LatestPrice | null,
   observations: UnitObservation[] = [],
+  unitTolerance: bigint = UNIT_TOLERANCE_SCALED,
 ): Holding {
   const byAccount = new Map<string, LedgerTxn[]>();
   let unitsScaled = 0n;
@@ -529,11 +537,11 @@ export function computeHolding(
     byAccount.set(t.accountRef, list);
   }
 
-  const inr = walkAll(byAccount, rupeeAmount);
+  const inr = walkAll(byAccount, rupeeAmount, unitTolerance);
   const { invested, realised, dividends, charges, incomplete } = inr;
   const flows: CashFlow[] = inr.flows.map((f) => ({ date: f.date, amount: rupees(f.paise) }));
 
-  const held = unitsScaled > UNIT_TOLERANCE_SCALED;
+  const held = unitsScaled > unitTolerance;
   const nativeCurrency = txns.find((t) => !isRupee(t.currency))?.currency ?? price?.currency ?? 'INR';
   const priceInRupees = price !== null && isRupee(price.currency);
   const fxScaled =
@@ -561,7 +569,7 @@ export function computeHolding(
 
   let native: NativeFigures | null = null;
   if (!isRupee(nativeCurrency)) {
-    const n = walkAll(byAccount, nativeAmount);
+    const n = walkAll(byAccount, nativeAmount, unitTolerance);
     const nativeValue = price !== null && !priceInRupees ? nativeValuePaise : null;
     native = {
       currency: nativeCurrency,
@@ -608,7 +616,7 @@ export function computeHolding(
     priceDate: price?.date ?? null,
     observedUnits: observed?.units ?? null,
     observedAsOf: observed?.asOf ?? null,
-    unitsMismatch: observed !== null && !agreesWithObservation(txns, observed),
+    unitsMismatch: observed !== null && !agreesWithObservation(txns, observed, unitTolerance),
     flows,
   };
 }
@@ -908,7 +916,13 @@ export function computePortfolio(input: {
         case 'cash':
           return computeCashHolding(assetId, observations);
         default:
-          return computeHolding(assetId, txns, priceByAsset.get(assetId) ?? null, observations);
+          return computeHolding(
+            assetId,
+            txns,
+            priceByAsset.get(assetId) ?? null,
+            observations,
+            unitToleranceFor(info?.assetClass),
+          );
       }
     })
     .sort((a, b) => (b.value ?? 0) - (a.value ?? 0) || b.units - a.units);

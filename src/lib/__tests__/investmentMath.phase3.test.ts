@@ -239,3 +239,42 @@ describe('computePortfolio across classes', () => {
     expect(plain.holdings.find((h) => h.assetId === 'fd')?.kind).toBe('units');
   });
 });
+
+describe('crypto units', () => {
+  const buy = (assetId: string) => txn({ assetId, type: 'buy', date: '2025-06-10', amount: 2500, units: 0.0005 });
+  const prices = [
+    { assetId: 'coin', date: '2026-01-01', price: 6000000 },
+    { assetId: 'fund', date: '2026-01-01', price: 6000000 },
+  ];
+  const portfolio = computePortfolio({
+    transactions: [buy('coin'), buy('fund')],
+    prices,
+    assets: [
+      { id: 'coin', assetClass: 'crypto' },
+      { id: 'fund', assetClass: 'mutual_fund' },
+    ],
+    asOf: '2026-01-01',
+  });
+  const byId = (id: string) => portfolio.holdings.find((h) => h.assetId === id)!;
+
+  it('keeps a balance under 0.001 of a coin as held, where a fund would round it away', () => {
+    expect(byId('coin')).toMatchObject({ held: true, units: 0.0005, value: 3000 });
+    expect(byId('fund').held).toBe(false);
+  });
+
+  const afterSelling = (units: number) =>
+    computePortfolio({
+      transactions: [buy('coin'), txn({ assetId: 'coin', type: 'sell', date: '2025-07-01', amount: -3100, units })],
+      prices,
+      assets: [{ id: 'coin', assetClass: 'crypto' }],
+      asOf: '2026-01-01',
+    }).holdings[0];
+
+  it('flags selling more than a millionth of a coin beyond what was bought', () => {
+    expect(afterSelling(-0.000502).incompleteHistory).toBe(true);
+  });
+
+  it('treats a per-trade rounding remainder as sold out, not short', () => {
+    expect(afterSelling(-0.00050001)).toMatchObject({ incompleteHistory: false, held: false });
+  });
+});
