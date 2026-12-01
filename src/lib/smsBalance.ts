@@ -76,19 +76,60 @@ export function latestBalanceByKey<K>(
   return out;
 }
 
+export interface AccountAlias {
+  source_bank_name: string;
+  source_account_last4: string;
+  target_bank_name: string;
+  target_account_last4: string;
+}
+
+/**
+ * Follows the Bank Accounts page's merges. A debit card's alerts carry the
+ * card's last four digits, merged there into the account's. An exact rule wins;
+ * otherwise a rule with the same digits and a matching bank name, since the
+ * parser spells one bank several ways ("Kotak Bank", "Kotak bank").
+ */
+export function resolveAccount(
+  bank: string | null,
+  last4: string | null,
+  aliases: AccountAlias[],
+): { bank: string | null; last4: string | null } {
+  let current = { bank, last4 };
+  for (let hop = 0; hop < 5; hop++) {
+    const rule =
+      aliases.find((a) => a.source_bank_name === current.bank && a.source_account_last4 === current.last4) ??
+      aliases.find((a) => a.source_account_last4 === current.last4 && sameBank(a.source_bank_name, current.bank));
+    if (!rule || (rule.target_bank_name === current.bank && rule.target_account_last4 === current.last4)) break;
+    current = { bank: rule.target_bank_name, last4: rule.target_account_last4 };
+  }
+  return current;
+}
+
 export const istDate = (iso: string) =>
   new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(iso));
 
 /** The newest SMS balance for each bank account that names both its bank and last four digits. */
-export function latestSmsBalances(accounts: BankAccount[], rows: SmsBalanceRow[]): Map<string, SmsBalance> {
+export function latestSmsBalances(
+  accounts: BankAccount[],
+  rows: SmsBalanceRow[],
+  aliases: AccountAlias[] = [],
+): Map<string, SmsBalance> {
   const out = new Map<string, SmsBalance>();
-  const newestFirst = [...rows].sort((a, b) => Date.parse(b.transacted_at) - Date.parse(a.transacted_at));
+  const newestFirst = [...rows]
+    .sort((a, b) => Date.parse(b.transacted_at) - Date.parse(a.transacted_at))
+    .map((r) => {
+      const resolved = resolveAccount(r.bank_name, r.account_last4, aliases);
+      return { ...r, merged: resolved };
+    });
   for (const account of accounts) {
     const last4 = typeof account.terms?.last4 === 'string' ? account.terms.last4 : null;
     const bank = typeof account.terms?.bank === 'string' ? account.terms.bank : null;
     if (!last4 || !bank) continue;
+    const isThis = (digits: string | null, name: string | null) => digits === last4 && sameBank(bank, name);
     const hit = newestFirst.find(
-      (r) => r.account_last4 === last4 && sameBank(bank, r.bank_name) && Number.isFinite(Number(r.available_balance)),
+      (r) =>
+        (isThis(r.account_last4, r.bank_name) || isThis(r.merged.last4, r.merged.bank)) &&
+        Number.isFinite(Number(r.available_balance)),
     );
     if (hit) {
       out.set(account.id, { at: hit.transacted_at, date: istDate(hit.transacted_at), value: Number(hit.available_balance), bank: hit.bank_name });
