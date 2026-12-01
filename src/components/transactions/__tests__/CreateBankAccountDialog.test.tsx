@@ -89,7 +89,7 @@ describe('CreateBankAccountDialog — rollback on nickname failure', () => {
   });
 
   it('commits cleanly when nickname insert succeeds', async () => {
-    createSavedMock.mockResolvedValue({ id: 'saved-2', bank_name: 'ICICI', account_last4: '5678' });
+    createSavedMock.mockResolvedValue({ id: 'saved-2', bank_name: 'ICICI', account_last4: '9876' });
     setNicknameMock.mockResolvedValue({});
 
     const onCreated = vi.fn();
@@ -106,12 +106,12 @@ describe('CreateBankAccountDialog — rollback on nickname failure', () => {
     );
 
     fireEvent.change(screen.getByLabelText(/bank name/i), { target: { value: 'ICICI' } });
-    fireEvent.change(screen.getByLabelText(/last 4/i), { target: { value: '5678' } });
+    fireEvent.change(screen.getByLabelText(/last 4/i), { target: { value: '9876' } });
     fireEvent.change(screen.getByLabelText(/nickname/i), { target: { value: 'Rent' } });
     fireEvent.click(screen.getByRole('button', { name: /^add$/i }));
 
     await waitFor(() => {
-      expect(onCreated).toHaveBeenCalledWith('ICICI ••5678');
+      expect(onCreated).toHaveBeenCalledWith('ICICI ••9876');
     });
 
     expect(deleteFromSaved).not.toHaveBeenCalled();

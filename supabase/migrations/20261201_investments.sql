@@ -14,7 +14,7 @@ create table if not exists public.assets (
     check (asset_class in ('mutual_fund', 'in_stock', 'us_stock', 'fd', 'epf', 'crypto', 'bank')),
   name text not null,
   -- Plain (non-partial) unique key so ON CONFLICT can target it. Values look
-  -- like 'isin:INF179K01XQ0', 'ticker:NVDA', 'manual:<uuid>'.
+  -- like 'isin:INF000A01011', 'ticker:NVDA', 'manual:<uuid>'.
   identity_key text not null,
   isin text,
   amfi_code text,
