@@ -10,6 +10,10 @@ import { DayAmount, ReturnsStrip } from '@/components/investments/HoldingParts';
 import { HOLDING_NOUN, gainTone, percent, plural, rupee, signedRupee, since, xirrPercent } from '@/components/investments/format';
 import { CLASS_SLUG, useInvestments, type AssetClassKey, type AssetClassView, type FundHolding } from '@/hooks/useInvestments';
 import { topMovers } from '@/lib/investmentMath';
+import { useCardDues } from '@/hooks/useCardDues';
+import type { BankAccountInfo } from '@/hooks/useBankAccounts';
+import type { CardDue } from '@/lib/cardDues';
+import { formatINR } from '@/lib/formatCurrency';
 import { PALETTE } from '@/lib/categoryColors';
 import { Skeleton } from '@/components/ui/skeleton';
 
@@ -92,6 +96,30 @@ function MoverList({ title, rows }: { title: string; rows: FundHolding[] }) {
   );
 }
 
+function CardRow({ due }: { due: CardDue<BankAccountInfo> }) {
+  const { card } = due;
+  const href = `/transactions?bank=${encodeURIComponent(card.bankName)}&account=${encodeURIComponent(card.accountLast4)}`;
+  return (
+    <Link to={href} className="group block border-b border-border/50 last:border-b-0 py-3.5">
+      <div className="flex items-baseline justify-between gap-3">
+        <span className="font-heading text-lg font-normal truncate group-hover:text-primary transition-colors">
+          {card.display}
+        </span>
+        <span className="flex items-baseline gap-2 shrink-0">
+          <span className="amount text-sm">{rupee(due.spent)}</span>
+          <ChevronRight className="w-3.5 h-3.5 self-center text-muted-foreground" />
+        </span>
+      </div>
+      <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
+        <span>spent this month · {plural(due.count, 'transaction')}</span>
+        {card.available && (
+          <span className="amount">available limit {formatINR(card.available.value, true)}</span>
+        )}
+      </div>
+    </Link>
+  );
+}
+
 export default function NetWorthPage() {
   const navigate = useNavigate();
   const actions = useInvestmentActions();
@@ -107,6 +135,9 @@ export default function NetWorthPage() {
   const bankRows = bank?.holdings ?? [];
   const maxBank = bankRows.reduce((m, h) => Math.max(m, h.value ?? 0), 0);
   const movers = topMovers(holdings);
+  const dues = useCardDues();
+  const hasCards = dues.cards.length > 0;
+  const netWorth = totals ? totals.netWorth - dues.total : null;
   const today1D = totals?.dayChange ?? null;
 
   return (
@@ -120,7 +151,7 @@ export default function NetWorthPage() {
         <div>
           <h1 className="text-3xl font-heading font-bold text-foreground leading-none">Net worth</h1>
           <p className="text-xs font-mono text-muted-foreground mt-2 uppercase tracking-widest">
-            Investments and bank balances
+            Investments and bank balances, less card dues
           </p>
         </div>
         {!isEmpty && !isError && <InvestmentToolbar />}
@@ -165,14 +196,19 @@ export default function NetWorthPage() {
         <>
           <section className="mb-6">
             <p className="text-2xs font-mono uppercase tracking-widest text-muted-foreground mb-1">Net worth</p>
-            {isLoading || !totals ? (
+            {isLoading || dues.isLoading || !totals || netWorth === null ? (
               <Skeleton className="h-12 w-56 bg-muted/20" />
             ) : (
               <>
-                <p className="text-4xl sm:text-5xl font-semibold text-foreground currency-display">{rupee(totals.netWorth)}</p>
+                <p className="text-4xl sm:text-5xl font-semibold text-foreground currency-display">{rupee(netWorth)}</p>
                 <p className="mt-1.5 text-2xs text-muted-foreground">
                   investments <span className="amount text-foreground">{rupee(totals.value)}</span>
                   {' · '}bank <span className="amount text-foreground">{rupee(totals.cash)}</span>
+                  {hasCards && (
+                    <>
+                      {' · '}card dues <span className="amount text-foreground">−{rupee(dues.total)}</span>
+                    </>
+                  )}
                 </p>
               </>
             )}
@@ -275,6 +311,35 @@ export default function NetWorthPage() {
                   ))}
                 </section>
               )}
+
+              <section>
+                <div className="flex items-baseline justify-between gap-3 border-b border-border/60 pb-1.5">
+                  <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground">
+                    Liabilities · {hasCards ? plural(dues.cards.length, 'card') : 'cards'}
+                  </h2>
+                  {hasCards && <span className="amount text-sm">{rupee(dues.total)}</span>}
+                </div>
+                {hasCards ? (
+                  <>
+                    {dues.cards.map((d) => (
+                      <CardRow key={`${d.card.bankName}|${d.card.accountLast4}`} due={d} />
+                    ))}
+                    <p className="mt-2 text-2xs text-muted-foreground">
+                      Card dues are this calendar month's counted spend, in IST, on the cards you marked.
+                    </p>
+                  </>
+                ) : (
+                  !dues.isLoading && (
+                    <p className="py-3 text-xs text-muted-foreground">
+                      No cards marked. Mark your credit cards on the{' '}
+                      <Link to="/bank-accounts" className="text-primary/80 hover:text-primary">
+                        Bank Accounts
+                      </Link>{' '}
+                      page and their spend this month is taken off net worth.
+                    </p>
+                  )
+                )}
+              </section>
             </div>
           )}
         </>
