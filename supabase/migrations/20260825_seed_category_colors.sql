@@ -1,3 +1,4 @@
+-- Applied once to the owner's account. The user id and names here are placeholders.
 -- Stable per-category identity colours (DESIGN.md).
 --
 -- Every category owns a permanent colour, used on every surface that has room
@@ -53,12 +54,12 @@ UPDATE categories c
    SET color = p.hex, updated_at = now()
   FROM palette p
  WHERE c.name = p.cat_name
-   AND (c.user_id = 'b9a63ab5-008d-4afc-966f-bdff975862d5' OR c.user_id IS NULL);
+   AND (c.user_id = '00000000-0000-0000-0000-000000000000' OR c.user_id IS NULL);
 
 COMMIT;
 
 -- Expect 27 rows, every colour distinct (count = 1 on every line).
 SELECT color, count(*) AS n, string_agg(name, ', ') AS categories
   FROM categories
- WHERE (user_id = 'b9a63ab5-008d-4afc-966f-bdff975862d5' OR user_id IS NULL)
+ WHERE (user_id = '00000000-0000-0000-0000-000000000000' OR user_id IS NULL)
  GROUP BY color ORDER BY n DESC, color;

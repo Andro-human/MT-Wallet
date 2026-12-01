@@ -1,3 +1,4 @@
+-- Applied once to the owner's account. The user id and names here are placeholders.
 -- Restores the pre-seed category colours captured 2026-08-25.
 -- Run as service role; covers is_system rows (user_id IS NULL) too.
 BEGIN;
@@ -16,5 +17,5 @@ UPDATE categories SET color = CASE name
   WHEN 'Transfer'          THEN '#6B7280' WHEN 'Transport'    THEN '#3B82F6'
   WHEN 'Travel'            THEN '#06B6D4' WHEN 'Trip'         THEN '#0EA5E9'
   WHEN 'Unknown'           THEN '#A1A1AA' ELSE color END
-WHERE (user_id = 'b9a63ab5-008d-4afc-966f-bdff975862d5' OR user_id IS NULL);
+WHERE (user_id = '00000000-0000-0000-0000-000000000000' OR user_id IS NULL);
 COMMIT;

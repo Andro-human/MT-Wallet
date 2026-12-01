@@ -1,3 +1,4 @@
+-- Applied once to the owner's account. The user id and names here are placeholders.
 -- Group identity colours (DESIGN.md).
 --
 -- Eight of the nine groups shared #8B5CF6: CreateGroupDialog defaulted to it and
@@ -10,26 +11,26 @@
 BEGIN;
 
 WITH palette(grp_name, hex) AS (VALUES
-  ('Bareilly trip', '#9BC841'),
+  ('Trip one', '#9BC841'),
   ('Fixed', '#C5C841'),
   ('Gifting', '#71C841'),
   ('Gym', '#C85841'),
-  ('Health insurance', '#C84152'),
-  ('Iphone', '#4197C8'),
-  ('Meghalaya trip', '#414BC8'),
-  ('Muskan Bday', '#41BFC8'),
-  ('Parents', '#C87F41')
+  ('Insurance', '#C84152'),
+  ('Phone', '#4197C8'),
+  ('Trip two', '#414BC8'),
+  ('Birthday', '#41BFC8'),
+  ('Family', '#C87F41')
 )
 UPDATE transaction_groups g
    SET color = p.hex, updated_at = now()
   FROM palette p
  WHERE g.name = p.grp_name
-   AND g.user_id = 'b9a63ab5-008d-4afc-966f-bdff975862d5';
+   AND g.user_id = '00000000-0000-0000-0000-000000000000';
 
 COMMIT;
 
 -- Expect 9 rows, n = 1 on every line.
 SELECT color, count(*) AS n, string_agg(name, ', ') AS groups
   FROM transaction_groups
- WHERE user_id = 'b9a63ab5-008d-4afc-966f-bdff975862d5'
+ WHERE user_id = '00000000-0000-0000-0000-000000000000'
  GROUP BY color ORDER BY n DESC, color;

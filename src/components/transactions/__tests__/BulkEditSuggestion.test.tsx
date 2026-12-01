@@ -39,8 +39,8 @@ vi.mock('@/integrations/supabase/client', () => ({
 const RULE = {
   id: 'rule-1',
   user_id: 'user-1',
-  raw_merchant: 'animesh sinha',
-  mapped_merchant: 'animesh sinha',
+  raw_merchant: 'test person',
+  mapped_merchant: 'test person',
   default_category_id: null,
   default_is_expense: false,
   default_is_income: null,
@@ -52,7 +52,7 @@ function wrap(ui: ReactNode) {
 }
 
 const props = {
-  merchantName: 'animesh sinha',
+  merchantName: 'test person',
   currentTransactionId: 'txn-1',
   field: 'is_expense' as const,
   newValue: true,
@@ -121,7 +121,7 @@ describe('BulkEditSuggestion — a merchant that already has a rule', () => {
 
     await waitFor(() => expect(insertMock).toHaveBeenCalled());
     expect(insertMock.mock.calls[0][0]).toMatchObject({
-      raw_merchant: 'animesh sinha',
+      raw_merchant: 'test person',
       default_is_expense: true,
       user_id: 'user-1',
     });
