@@ -514,6 +514,29 @@ export function usePreviewStatementImport() {
   });
 }
 
+/** Fetches every price source now; resolves with the sources that failed. */
+export function useRefreshPrices() {
+  const queryClient = useQueryClient();
+  const { data: profile } = useProfile();
+
+  return useMutation<string[], Error, void>({
+    mutationFn: async () => {
+      const apiKey = profile?.api_key;
+      if (!apiKey) throw new Error('Missing API key. Set one in Settings.');
+      if (!BACKEND_URL) throw new Error('VITE_BACKEND_URL is not configured');
+      const res = await fetch(`${BACKEND_URL}/api/investments/prices/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-api-key': apiKey },
+        body: '{}',
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.success) throw new Error(json.error ?? 'Could not refresh prices.');
+      return Array.isArray(json.failed) ? json.failed : [];
+    },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: [KEY] }),
+  });
+}
+
 export function useCommitStatementImport() {
   const queryClient = useQueryClient();
   const { data: profile } = useProfile();
