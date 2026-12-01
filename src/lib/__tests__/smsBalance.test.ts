@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bankKey, istDate, istStamp, latestBalanceByKey, latestSmsBalances, sameBank, smsIsNewer, type SmsBalanceRow } from '../smsBalance';
+import { bankKey, istDate, istStamp, latestBalanceByKey, latestSmsBalances, resolveAccount, sameBank, smsIsNewer, type SmsBalanceRow } from '../smsBalance';
 
 const row = (id: string, at: string, bank: string | null, last4: string | null, balance: number | string | null): SmsBalanceRow => ({
   id,
@@ -90,5 +90,37 @@ describe('stated balance per account on the bank accounts page', () => {
 
   it('stamps the time in India', () => {
     expect(istStamp('2026-12-01T17:20:00Z')).toBe('1 Dec, 22:50');
+  });
+});
+
+describe('merged accounts', () => {
+  const aliases = [
+    { source_bank_name: 'Kotak bank', source_account_last4: '9999', target_bank_name: 'Kotak Bank', target_account_last4: '2222' },
+    { source_bank_name: 'PNB Bank', source_account_last4: '1111', target_bank_name: 'PNB', target_account_last4: '1111' },
+  ];
+
+  it("follows a merge, also when the parser spells the bank differently from the rule", () => {
+    expect(resolveAccount('Kotak bank', '9999', aliases)).toEqual({ bank: 'Kotak Bank', last4: '2222' });
+    expect(resolveAccount('Kotak Bank', '9999', aliases)).toEqual({ bank: 'Kotak Bank', last4: '2222' });
+    expect(resolveAccount('HSBC', '1111', aliases)).toEqual({ bank: 'HSBC', last4: '1111' });
+  });
+
+  it("credits a debit card's SMS balance to the account it is merged into, not to a card of another bank", () => {
+    const accounts = [
+      { id: 'kotak', terms: { bank: 'Kotak Bank', last4: '2222' } },
+      { id: 'pnb', terms: { bank: 'PNB', last4: '1111' } },
+    ];
+    const out = latestSmsBalances(
+      accounts,
+      [row('a', '2026-11-29T10:00:00Z', 'Kotak Bank', '9999', 61000), row('b', '2026-11-30T10:00:00Z', 'HSBC', '1111', 150000)],
+      aliases,
+    );
+    expect(out.get('kotak')).toMatchObject({ value: 61000, bank: 'Kotak Bank', date: '2026-11-29' });
+    expect(out.has('pnb')).toBe(false);
+  });
+
+  it("still reads an account's own SMS when its entry is named after a merged-away spelling", () => {
+    const out = latestSmsBalances([{ id: 'pnb', terms: { bank: 'PNB Bank', last4: '1111' } }], [row('a', '2026-11-30T10:00:00Z', 'PNB Bank', '1111', 500)], aliases);
+    expect(out.get('pnb')?.value).toBe(500);
   });
 });
