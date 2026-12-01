@@ -19,14 +19,14 @@ export interface FdConvention {
   id: string;
   /** The bank's name, as shown and stored on the deposit. */
   bank: string;
-  /** What a completed period earns: interest for its actual days, or a flat share of the yearly rate (r/4 a quarter). */
+  /** What a completed period earns, compounding or paid out: interest for its actual days, or a flat share of the yearly rate (r/4 a quarter). */
   periodAccrual: 'actual_days' | 'flat';
   /** '365': every year is 365 days. 'actual': days falling in a leap year count over 366. */
   dayBasis: FdDayBasis;
   /** A tenure of fewer days earns simple interest whatever the compounding. */
   simpleBelowDays: number;
-  /** Monthly payout at the discounted rate (quarterly interest spread over its months), or r/12. */
-  monthlyPayout: 'discounted' | 'flat';
+  /** Monthly payout at the discounted rate (quarterly interest spread over its months), or like any other period under periodAccrual. */
+  monthlyPayout: 'discounted' | 'per_period';
   /** Where the rules come from, and what they were checked against. */
   source: string;
 }
@@ -124,6 +124,15 @@ export function yearFraction(from: string, to: string, basis: FdDayBasis): numbe
   return total;
 }
 
+/** Terms saved before conventions existed carry none; they were entered for Kotak, the first supported bank. */
+const LEGACY_CONVENTION = 'kotak';
+
+/** The convention for a stored key. Own keys only, so a name like "constructor" is not found on the prototype. */
+export function conventionFor(key: unknown): FdConvention | null {
+  const id = key === undefined || key === null ? LEGACY_CONVENTION : key;
+  return typeof id === 'string' && Object.prototype.hasOwnProperty.call(FD_CONVENTIONS, id) ? FD_CONVENTIONS[id] : null;
+}
+
 /** Reads terms as stored in `assets.terms`. Null when anything required is missing or out of range. */
 export function parseFdTerms(raw: unknown): FdTerms | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -137,7 +146,7 @@ export function parseFdTerms(raw: unknown): FdTerms | null {
   const interest = t.interest;
   if (interest !== 'cumulative' && interest !== 'simple' && interest !== 'payout') return null;
   const frequency = FREQUENCIES.includes(t.frequency as FdFrequency) ? (t.frequency as FdFrequency) : 'quarterly';
-  const convention = typeof t.convention === 'string' ? FD_CONVENTIONS[t.convention] : undefined;
+  const convention = conventionFor(t.convention);
   if (!convention) return null;
   const onMaturity: FdOnMaturity =
     t.on_maturity === 'renew_principal' || t.on_maturity === 'renew_all' ? t.on_maturity : 'pay';
@@ -191,15 +200,24 @@ function accumulated(principal: number, terms: FdTerms, date: string): number {
 function payoutSchedule(principal: number, terms: FdTerms): { payouts: FdPayout[]; broken: boolean } {
   const r = terms.ratePercent / 100;
   const months = MONTHS[terms.frequency];
-  const discounted = terms.frequency === 'monthly' && terms.convention.monthlyPayout === 'discounted';
-  const full = discounted ? (principal * discountedMonthlyRate(r)) / 12 : (principal * r * months) / 12;
+  const { convention } = terms;
+  // The discount spreads a compounding quarter over its months, so it does not
+  // apply to a deposit short enough to earn simple interest.
+  const discounted =
+    terms.frequency === 'monthly' && convention.monthlyPayout === 'discounted' && !isShortTenure(terms);
+  const periodInterest = (from: string, to: string) =>
+    discounted
+      ? (principal * discountedMonthlyRate(r)) / 12
+      : convention.periodAccrual === 'actual_days' || isShortTenure(terms)
+        ? principal * r * yearFraction(from, to, convention.dayBasis)
+        : (principal * r * months) / 12;
   const payouts: FdPayout[] = [];
   let broken = false;
   let previous = terms.startDate;
   for (let k = 1; previous < terms.maturityDate; k++) {
     const boundary = addMonths(terms.startDate, k * months);
     if (boundary <= terms.maturityDate) {
-      payouts.push({ date: boundary, amount: round2(full) });
+      payouts.push({ date: boundary, amount: round2(periodInterest(previous, boundary)) });
       previous = boundary;
     } else {
       const tail = principal * r * yearFraction(previous, terms.maturityDate, terms.convention.dayBasis);
@@ -218,7 +236,9 @@ export function fdFigures(principal: number, terms: FdTerms, asOf: string): FdFi
   if (terms.interest === 'payout') {
     const { payouts, broken } = payoutSchedule(principal, terms);
     const yearly =
-      terms.frequency === 'monthly' && terms.convention.monthlyPayout === 'discounted' ? discountedMonthlyRate(r) : r;
+      terms.frequency === 'monthly' && terms.convention.monthlyPayout === 'discounted' && !shortTenure
+        ? discountedMonthlyRate(r)
+        : r;
     return {
       accruedValue: round2(principal),
       maturityAmount: round2(principal),

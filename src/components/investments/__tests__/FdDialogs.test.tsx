@@ -6,9 +6,6 @@ import type { FdForm, ManualRequest } from '@/hooks/useManualInvestments';
 const mutateAsync = vi.fn();
 const toast = vi.fn();
 
-vi.mock('@/hooks/useBankAccounts', () => ({
-  useBankAccounts: () => ({ data: [] }),
-}));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast }) }));
 vi.mock('@/hooks/useProfile', () => ({ useProfile: () => ({ data: { api_key: 'test-key' } }) }));
 vi.mock('@/hooks/useManualInvestments', async (importOriginal) => ({
@@ -62,7 +59,11 @@ describe('FdDialog', () => {
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
     const [requests] = mutateAsync.mock.calls[0];
     expect(requests[0]).toBe(close);
-    expect(requests[1]).toMatchObject({ method: 'PUT', path: '/fd', body: { principal: 100000, rate: 7 } });
+    expect(requests[1]).toMatchObject({
+      method: 'PUT',
+      path: '/fd',
+      body: { principal: 100000, rate: 7, convention: 'kotak', bank: 'Kotak Mahindra Bank' },
+    });
     expect(onOpenChange).toHaveBeenCalledWith(false);
   });
 });

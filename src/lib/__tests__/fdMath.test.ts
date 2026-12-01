@@ -89,8 +89,9 @@ describe('fdFigures', () => {
     expect(fdFigures(100000, terms({ ...base, convention: leapBasis }), '2028-03-01').maturityAmount).toBe(102488.66);
   });
 
-  it('pays quarterly interest as P x r / 4, keeping value at the principal', () => {
-    const f = fdFigures(100000, terms({ interest: 'payout' }), '2025-08-01');
+  it('pays quarterly interest as P x r / 4 at a flat-accrual bank, keeping value at the principal', () => {
+    const flat = { ...TEST_CONVENTION, periodAccrual: 'flat' as const };
+    const f = fdFigures(100000, terms({ interest: 'payout', convention: flat }), '2025-08-01');
     expect(f.accruedValue).toBe(100000);
     expect(f.maturityAmount).toBe(100000);
     expect(f.payouts).toEqual([
@@ -100,6 +101,18 @@ describe('fdFigures', () => {
       { date: '2026-01-01', amount: 1750 },
     ]);
     expect(f.estimate).toBe(false);
+  });
+
+  it('pays each quarter for its actual days at an actual-days bank', () => {
+    const f = fdFigures(100000, terms({ interest: 'payout' }), '2025-01-01');
+    expect(f.payouts.map((p) => p.amount)).toEqual([1726.03, 1745.21, 1764.38, 1764.38]);
+  });
+
+  it("pays a deposit under the simple-interest cutoff by each month's days, not the discounted rate", () => {
+    const f = fdFigures(100000, terms({ interest: 'payout', frequency: 'monthly', maturityDate: '2025-04-15' }), '2025-01-01');
+    expect(f.shortTenure).toBe(true);
+    expect(f.payouts[0]).toEqual({ date: '2025-02-01', amount: 594.52 });
+    expect(f.effectiveRatePercent).toBeCloseTo(7, 10);
   });
 
   it('pays monthly interest at the discounted rate', () => {
@@ -147,8 +160,8 @@ describe('bank conventions', () => {
     expect(fdFigures(100000, atCutoff, '2028-06-30').shortTenure).toBe(false);
   });
 
-  it('pays monthly at r/12 for a bank that does not discount', () => {
-    const flatMonthly = { ...TEST_CONVENTION, monthlyPayout: 'flat' as const };
+  it('pays monthly at r/12 for a flat-accrual bank that does not discount', () => {
+    const flatMonthly = { ...TEST_CONVENTION, monthlyPayout: 'per_period' as const, periodAccrual: 'flat' as const };
     const f = fdFigures(100000, terms({ interest: 'payout', frequency: 'monthly', convention: flatMonthly }), '2025-01-01');
     expect(f.payouts[0].amount).toBe(583.33);
   });
@@ -190,6 +203,12 @@ describe('parseFdTerms', () => {
     expect(parseFdTerms({ ...stored, interest: 'other' })).toBeNull();
     expect(parseFdTerms({ ...stored, start_date: '1/1/2025' })).toBeNull();
     expect(parseFdTerms({ ...stored, convention: 'unknown_bank' })).toBeNull();
-    expect(parseFdTerms({ ...stored, convention: undefined })).toBeNull();
+    expect(parseFdTerms({ ...stored, convention: 'constructor' })).toBeNull();
+    expect(parseFdTerms({ ...stored, convention: 'toString' })).toBeNull();
+  });
+
+  it('reads terms saved before conventions existed as Kotak, the bank they were entered for', () => {
+    const { convention: _c, ...legacy } = stored;
+    expect(parseFdTerms({ ...legacy, day_basis: '365' })?.convention).toBe(FD_CONVENTIONS.kotak);
   });
 });

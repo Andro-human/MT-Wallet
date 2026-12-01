@@ -165,9 +165,11 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label className={labelClass}>Bank</Label>
+              <Label htmlFor="fd-bank" className={labelClass}>
+                Bank
+              </Label>
               <Select value={convention} onValueChange={setConvention}>
-                <SelectTrigger>
+                <SelectTrigger id="fd-bank">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -307,19 +309,17 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
           </div>
 
           <div className="space-y-1.5">
-            <div className="space-y-1.5">
-              <Label className={labelClass}>On maturity</Label>
-              <Select value={onMaturity} onValueChange={(v) => setOnMaturity(v as FdOnMaturity)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="pay">Paid to my account</SelectItem>
-                  <SelectItem value="renew_principal">Renew the principal, pay the interest</SelectItem>
-                  <SelectItem value="renew_all">Renew principal and interest</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+            <Label className={labelClass}>On maturity</Label>
+            <Select value={onMaturity} onValueChange={(v) => setOnMaturity(v as FdOnMaturity)}>
+              <SelectTrigger>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="pay">Paid to my account</SelectItem>
+                <SelectItem value="renew_principal">Renew the principal, pay the interest</SelectItem>
+                <SelectItem value="renew_all">Renew principal and interest</SelectItem>
+              </SelectContent>
+            </Select>
           </div>
 
           {figures && terms && (
@@ -431,7 +431,6 @@ export function FdCloseDialog({ open, onOpenChange, holding, mode, onRenew }: Fd
     const close = manualRequests.closeFd(holding.assetId, date, amountValue);
     if (mode === 'renew') {
       const previous = fdDraftFrom(holding);
-      if (!previous) return;
       const tenureDays = daysBetween(fd.terms.startDate, fd.terms.maturityDate);
       const principal = fd.terms.onMaturity === 'renew_principal' ? fd.principal : amountValue;
       onRenew(
