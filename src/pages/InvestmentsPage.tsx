@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { format } from 'date-fns';
-import { ChevronDown, FileUp, Plus, Sprout } from 'lucide-react';
+import { ChevronDown, FileUp, Plus, RefreshCw, Sprout } from 'lucide-react';
 import { AppLayout } from '@/components/layout/AppLayout';
 import { BrokerMailStatus } from '@/components/investments/BrokerMailStatus';
 import { ImportStatementDialog } from '@/components/investments/ImportStatementDialog';
@@ -17,6 +17,7 @@ import {
 } from '@/components/ui/dropdown-menu';
 import {
   useInvestments,
+  useRefreshPrices,
   type AssetClassKey,
   type AssetTransactionRow,
   type FundHolding,
@@ -26,6 +27,7 @@ import { formatINR } from '@/lib/formatCurrency';
 import { PALETTE } from '@/lib/categoryColors';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
+import { useToast } from '@/hooks/use-toast';
 
 const LEDGER_PAGE = 24;
 
@@ -40,6 +42,11 @@ const units = (n: number, places = 3) =>
 const unitPlaces = (assetClass: string) => (assetClass === 'crypto' ? 8 : 3);
 const navPrice = (n: number) =>
   n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+/** Paise for a market price; a coin under ₹1 keeps 4 significant digits so it does not read as 0.00. */
+const marketPrice = (n: number) =>
+  Math.abs(n) >= 1
+    ? n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : n.toLocaleString('en-IN', { maximumSignificantDigits: 4 });
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const dollars = (n: number) =>
   `$${n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -199,6 +206,7 @@ function FundRow({
         ? h.invested / h.units
         : null;
   const priceText = (n: number) => (native ? `$${navPrice(n)}` : navPrice(n));
+  const avgText = (n: number) => (!isStock ? navPrice(n) : native ? `$${marketPrice(n)}` : marketPrice(n));
 
   return (
     <motion.div
@@ -251,12 +259,12 @@ function FundRow({
           )}
           {avgCost !== null && (
             <span className="amount">
-              {isStock ? 'avg price' : 'avg NAV'} {priceText(avgCost)}
+              {isStock ? 'avg price' : 'avg NAV'} {avgText(avgCost)}
             </span>
           )}
           {h.price !== null && held && (
             <span className="amount">
-              {isStock ? 'price' : 'NAV'} {priceText(h.price)}
+              {isStock ? 'price' : 'NAV'} {isCrypto ? marketPrice(h.price) : priceText(h.price)}
               {h.priceDate ? ` (${day(h.priceDate)})` : ''}
             </span>
           )}
@@ -360,6 +368,15 @@ function FundRow({
 
 export default function InvestmentsPage() {
   const { view, isLoading, isError, refetch } = useInvestments();
+  const refreshPrices = useRefreshPrices();
+  const { toast } = useToast();
+  const startPriceRefresh = () =>
+    refreshPrices.mutate(undefined, {
+      onSuccess: (failed) => {
+        if (failed.length > 0) toast({ title: 'Some prices could not be fetched', description: 'The others are up to date. Try again later.' });
+      },
+      onError: (err) => toast({ title: 'Could not refresh prices', description: err.message, variant: 'destructive' }),
+    });
   const [expanded, setExpanded] = useState<string | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [showRedeemed, setShowRedeemed] = useState(false);
@@ -428,6 +445,15 @@ export default function InvestmentsPage() {
           </div>
           {!isEmpty && !isError && (
             <div className="flex items-center gap-2">
+              <button
+                onClick={startPriceRefresh}
+                disabled={refreshPrices.isPending}
+                aria-label="Refresh prices"
+                title="Refresh prices"
+                className="inline-flex items-center justify-center p-2 rounded-lg border border-border text-muted-foreground hover:text-foreground hover:bg-muted/30 transition-colors shrink-0 disabled:opacity-60"
+              >
+                <RefreshCw className={cn('w-4 h-4', refreshPrices.isPending && 'animate-spin')} />
+              </button>
               {addMenu(false)}
               <button
                 onClick={() => setImportOpen(true)}
