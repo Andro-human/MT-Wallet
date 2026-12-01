@@ -17,7 +17,11 @@ export interface SyncRunDetail {
   ai_model?: string;
   reason?: string;
   transaction?: {
+    /** As parsed, in `currency`; rupees when `currency` is absent. */
     amount: number;
+    currency?: string;
+    /** The rupee amount stored on the transaction, when the message was not in rupees. */
+    amount_inr?: number;
     direction: 'credit' | 'debit';
     merchant: string | null;
     category: string | null;
