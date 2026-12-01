@@ -11,6 +11,7 @@ import {
 
 interface Props {
   usStocks: { identityKey: string; label: string }[];
+  className?: string;
 }
 
 const day = (iso: string) => format(new Date(iso), 'd MMM yyyy');
@@ -90,7 +91,7 @@ function Pick({ row, usStocks }: { row: BrokerMailRow; usStocks: Props['usStocks
  * listed with a plain reason, so a dead Gmail token or a refused note shows
  * here rather than as a quiet week.
  */
-export function BrokerMailStatus({ usStocks }: Props) {
+export function BrokerMailStatus({ usStocks, className = 'mt-10' }: Props) {
   const [checkingSince, setCheckingSince] = useState<number | null>(null);
   const { data } = useBrokerMail(checkingSince !== null);
   const checkNow = useCheckBrokerMailNow();
@@ -116,7 +117,7 @@ export function BrokerMailStatus({ usStocks }: Props) {
     retry.mutate({ queueId: row.id }, { onSuccess: () => setCheckingSince(Date.now()) });
 
   return (
-    <section className="mt-10">
+    <section className={className}>
       <div className="flex items-end justify-between gap-3 border-b border-border/60 pb-1.5">
         <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground">Broker emails</h2>
         <button onClick={startCheck} disabled={checking} className={smallButton}>

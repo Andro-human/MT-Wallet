@@ -1,0 +1,233 @@
+import { Link, useNavigate } from 'react-router-dom';
+import { motion } from 'framer-motion';
+import { format } from 'date-fns';
+import { ChevronRight, Sprout } from 'lucide-react';
+import { BrokerMailStatus } from '@/components/investments/BrokerMailStatus';
+import { BalanceRow } from '@/components/investments/ManualHoldingRows';
+import { InvestmentToolbar } from '@/components/investments/InvestmentsLayout';
+import { useInvestmentActions } from '@/components/investments/investmentActions';
+import { ReturnsStrip } from '@/components/investments/HoldingParts';
+import { HOLDING_NOUN, gainTone, percent, plural, rupee, signedRupee, xirrPercent } from '@/components/investments/format';
+import { useInvestments, type AssetClassView } from '@/hooks/useInvestments';
+import { PALETTE } from '@/lib/categoryColors';
+import { Skeleton } from '@/components/ui/skeleton';
+
+function ClassRow({ c, index, maxValue }: { c: AssetClassView; index: number; maxValue: number }) {
+  const held = c.holdings.filter((h) => h.held);
+  const t = c.totals;
+  const returnsPct = t.invested > 0 ? t.unrealisedGain / t.invested : null;
+  const barWidth = maxValue > 0 ? (c.value / maxValue) * 100 : 0;
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay: Math.min(index, 12) * 0.02, duration: 0.3 }}
+      className="border-b border-border/50 last:border-b-0 py-3.5"
+    >
+      <Link to={`/investments/${c.slug}`} className="group block">
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="font-heading text-lg font-normal truncate group-hover:text-primary transition-colors">
+            {c.label}
+          </span>
+          <span className="flex items-baseline gap-2 shrink-0">
+            <span className="amount text-sm">{rupee(c.value)}</span>
+            <ChevronRight className="w-3.5 h-3.5 self-center text-muted-foreground" />
+          </span>
+        </div>
+        <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
+          <span>{plural(held.length, HOLDING_NOUN[c.key].held)}</span>
+          {t.invested > 0 && <span className="amount">invested {rupee(t.invested)}</span>}
+          {t.invested > 0 && (
+            <span className="amount">
+              returns{' '}
+              <span className={gainTone(t.unrealisedGain)}>
+                {signedRupee(t.unrealisedGain)}
+                {returnsPct !== null ? ` (${percent(returnsPct)})` : ''}
+              </span>
+            </span>
+          )}
+          {t.xirr !== null && t.invested > 0 && <span className="amount">XIRR {xirrPercent(t.xirr)}</span>}
+        </div>
+        <div className="mt-2 h-1.5 w-full rounded-full bg-muted/20 overflow-hidden">
+          <motion.div
+            initial={{ width: 0 }}
+            animate={{ width: `${barWidth}%` }}
+            transition={{ delay: 0.2, duration: 0.5 }}
+            className="h-full rounded-full"
+            style={{ backgroundColor: PALETTE[index % PALETTE.length] }}
+          />
+        </div>
+      </Link>
+    </motion.div>
+  );
+}
+
+export default function NetWorthPage() {
+  const navigate = useNavigate();
+  const actions = useInvestmentActions();
+  const { view, isLoading, isError, refetch } = useInvestments();
+  const holdings = view?.holdings ?? [];
+  const totals = view?.totals;
+  const isEmpty = !isLoading && !isError && holdings.length === 0;
+  const today = format(new Date(), 'yyyy-MM-dd');
+
+  const investmentClasses = (view?.classes ?? []).filter((c) => c.key !== 'bank');
+  const bank = (view?.classes ?? []).find((c) => c.key === 'bank');
+  const maxClassValue = investmentClasses.reduce((m, c) => Math.max(m, c.value), 0);
+  const bankRows = bank?.holdings ?? [];
+  const maxBank = bankRows.reduce((m, h) => Math.max(m, h.value ?? 0), 0);
+
+  return (
+    <>
+      <motion.div
+        initial={{ opacity: 0, y: -12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.4 }}
+        className="mb-6 border-b border-border/50 pb-4 flex items-end justify-between gap-4"
+      >
+        <div>
+          <h1 className="text-3xl font-heading font-bold text-foreground leading-none">Net worth</h1>
+          <p className="text-xs font-mono text-muted-foreground mt-2 uppercase tracking-widest">
+            Investments and bank balances
+          </p>
+        </div>
+        {!isEmpty && !isError && <InvestmentToolbar />}
+      </motion.div>
+
+      <BrokerMailStatus
+        className="mb-8"
+        usStocks={holdings
+          .filter((h) => h.asset.asset_class === 'us_stock')
+          .map((h) => ({
+            identityKey: h.asset.identity_key,
+            label: h.asset.ticker && h.asset.ticker !== h.asset.name ? `${h.asset.ticker} · ${h.asset.name}` : h.asset.name,
+          }))}
+      />
+
+      {isError ? (
+        <div className="text-center py-16">
+          <p className="font-medium">Could not load your investments</p>
+          <p className="text-sm text-muted-foreground mt-1 max-w-sm mx-auto">
+            Nothing is lost. The holdings could not be read just now.
+          </p>
+          <button
+            onClick={() => refetch()}
+            className="mt-5 inline-flex items-center px-4 py-2 rounded-lg border border-border text-sm font-medium hover:bg-muted/30 transition-colors"
+          >
+            Try again
+          </button>
+        </div>
+      ) : isEmpty ? (
+        <div className="text-center py-16">
+          <Sprout className="w-10 h-10 mx-auto mb-4 text-muted-foreground/30" />
+          <p className="font-medium">No holdings yet</p>
+          <p className="text-sm text-muted-foreground mt-1 max-w-sm mx-auto">
+            Import a statement and every fund or stock appears here with each trade behind it. Fixed deposits and bank
+            balances are added by hand.
+          </p>
+          <div className="mt-5 flex items-center justify-center">
+            <InvestmentToolbar primary />
+          </div>
+        </div>
+      ) : (
+        <>
+          <section className="mb-6">
+            <p className="text-2xs font-mono uppercase tracking-widest text-muted-foreground mb-1">Net worth</p>
+            {isLoading || !totals ? (
+              <Skeleton className="h-12 w-56 bg-muted/20" />
+            ) : (
+              <>
+                <p className="text-4xl sm:text-5xl font-semibold text-foreground currency-display">{rupee(totals.netWorth)}</p>
+                <p className="mt-1.5 text-2xs text-muted-foreground">
+                  investments <span className="amount text-foreground">{rupee(totals.value)}</span>
+                  {' · '}bank <span className="amount text-foreground">{rupee(totals.cash)}</span>
+                </p>
+              </>
+            )}
+          </section>
+
+          <ReturnsStrip
+            loading={isLoading}
+            value={totals?.value ?? null}
+            invested={totals?.invested ?? null}
+            returns={totals?.unrealisedGain ?? null}
+            xirr={totals?.xirr ?? null}
+          />
+
+          {!isLoading && totals && (
+            <div className="mb-8 space-y-1 text-2xs text-muted-foreground">
+              {totals.valueOnlyCount > 0 && (
+                <p>
+                  {plural(totals.valueOnlyCount, 'balance')} entered by hand{' '}
+                  {totals.valueOnlyCount === 1 ? 'counts' : 'count'} toward value only, since a balance alone has no
+                  contribution history.
+                </p>
+              )}
+              {totals.excludedCount > 0 && (
+                <p>
+                  {plural(totals.excludedCount, 'holding')} left out of invested value, returns and XIRR because{' '}
+                  {totals.excludedCount === 1 ? 'its' : 'their'} purchase history is incomplete.{' '}
+                  {totals.excludedCount === 1 ? 'It still counts' : 'They still count'} toward current value.
+                </p>
+              )}
+              {totals.unpricedCount > 0 && (
+                <p>
+                  {plural(totals.unpricedCount, 'holding')} without a price yet, so current value and returns are
+                  understated and XIRR is withheld.
+                </p>
+              )}
+            </div>
+          )}
+
+          {isLoading ? (
+            <div className="space-y-2">
+              {Array.from({ length: 5 }).map((_, i) => (
+                <Skeleton key={i} className="h-16 rounded bg-muted/20" />
+              ))}
+            </div>
+          ) : (
+            <div className="space-y-10">
+              {investmentClasses.length > 0 && (
+                <section>
+                  <div className="flex items-baseline justify-between gap-3 border-b border-border/60 pb-1.5">
+                    <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground">Investments</h2>
+                    <span className="amount text-sm">{rupee(totals?.value ?? 0)}</span>
+                  </div>
+                  {investmentClasses.map((c, i) => (
+                    <ClassRow key={c.key} c={c} index={i} maxValue={maxClassValue} />
+                  ))}
+                </section>
+              )}
+
+              {bank && (
+                <section>
+                  <div className="flex items-baseline justify-between gap-3 border-b border-border/60 pb-1.5">
+                    <Link
+                      to={`/investments/${bank.slug}`}
+                      className="text-2xs font-mono uppercase tracking-widest text-muted-foreground hover:text-primary transition-colors"
+                    >
+                      Bank · {plural(bankRows.length, 'account')}
+                    </Link>
+                    <span className="amount text-sm">{rupee(totals?.cash ?? 0)}</span>
+                  </div>
+                  {bankRows.map((h, i) => (
+                    <BalanceRow
+                      key={h.assetId}
+                      holding={h}
+                      index={i}
+                      maxValue={maxBank}
+                      expanded={false}
+                      onToggle={() => navigate(`/investments/${bank.slug}/${h.assetId}`)}
+                      today={today}
+                      onAddBalance={() => actions.addBalance('bank', { assetId: h.assetId, name: h.asset.name })}
+                    />
+                  ))}
+                </section>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </>
+  );
+}

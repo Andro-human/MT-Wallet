@@ -1,0 +1,164 @@
+import { describe, it, expect, vi } from 'vitest';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { computePortfolio, totalsOf } from '@/lib/investmentMath';
+import type { AssetClassView, AssetRow, AssetTransactionRow, FundHolding, InvestmentsView } from '@/hooks/useInvestments';
+import InvestmentsLayout from '@/components/investments/InvestmentsLayout';
+import { rupee } from '@/components/investments/format';
+import NetWorthPage from '../NetWorthPage';
+import InvestmentClassPage from '../InvestmentClassPage';
+import InvestmentAssetPage from '../InvestmentAssetPage';
+
+const asset = (id: string, asset_class: string, name: string, terms: Record<string, unknown> | null = null): AssetRow => ({
+  id,
+  asset_class,
+  name,
+  identity_key: `test:${id}`,
+  isin: null,
+  amfi_code: null,
+  ticker: null,
+  exchange: null,
+  currency: 'INR',
+  terms,
+});
+
+const assets = [asset('fund-a', 'mutual_fund', 'Example Index Fund'), asset('bank-a', 'bank', 'Example Bank', { bank: 'Example', last4: '1234' })];
+
+const buys: AssetTransactionRow[] = Array.from({ length: 30 }, (_, i) => ({
+  id: `t${i}`,
+  asset_id: 'fund-a',
+  account_ref: 'folio',
+  txn_date: `2026-${String(1 + (i % 11)).padStart(2, '0')}-${String(1 + Math.floor(i / 11)).padStart(2, '0')}`,
+  txn_type: 'buy',
+  raw_type: null,
+  description: null,
+  units: 10,
+  price: 100,
+  amount: 1000,
+  currency: 'INR',
+  fx_rate: null,
+  fx_rate_date: null,
+  amount_inr: 1000,
+  source_kind: 'cas_detailed',
+  created_at: '2026-12-01T00:00:00Z',
+})) as AssetTransactionRow[];
+
+function buildView(): InvestmentsView {
+  const portfolio = computePortfolio({
+    asOf: '2026-12-01',
+    assets: assets.map((a) => ({ id: a.id, assetClass: a.asset_class, terms: a.terms })),
+    transactions: buys.map((t) => ({
+      id: t.id,
+      assetId: t.asset_id,
+      accountRef: t.account_ref,
+      date: t.txn_date,
+      type: t.txn_type,
+      units: t.units,
+      amount: t.amount,
+    })),
+    prices: [{ assetId: 'fund-a', date: '2026-11-30', price: 110, currency: 'INR', inrPerUnit: null, rateDate: null }],
+    observations: [{ assetId: 'bank-a', accountRef: '', asOf: '2026-11-30', units: null, value: 50000 }],
+  });
+  const holdings: FundHolding[] = portfolio.holdings.map((h) => ({
+    ...h,
+    asset: assets.find((a) => a.id === h.assetId)!,
+    ledger: h.assetId === 'fund-a' ? [...buys].reverse() : [],
+    balances: [],
+    smsBalance: null,
+    valueFromSms: false,
+  }));
+  const cls = (key: AssetClassView['key'], slug: string, label: string): AssetClassView => {
+    const members = holdings.filter((h) => h.asset.asset_class === key);
+    return {
+      key,
+      slug,
+      label,
+      holdings: members,
+      value: members.reduce((s, h) => s + (h.value ?? 0), 0),
+      totals: totalsOf(members),
+      holdingsAsOf: '2026-12-01',
+      pricesAsOf: '2026-11-30',
+      oldestPriceDate: '2026-11-30',
+    };
+  };
+  return {
+    holdings,
+    classes: [cls('mutual_fund', 'mutual-funds', 'Mutual funds'), cls('bank', 'bank', 'Bank balances')],
+    totals: portfolio.totals,
+    latestImport: null,
+  };
+}
+
+const view = buildView();
+
+vi.mock('@/hooks/useInvestments', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/hooks/useInvestments')>()),
+  useInvestments: () => ({ view, isLoading: false, isError: false, error: null, refetch: vi.fn() }),
+  useRefreshPrices: () => ({ mutate: vi.fn(), isPending: false }),
+}));
+vi.mock('@/components/investments/BrokerMailStatus', () => ({ BrokerMailStatus: () => null }));
+vi.mock('@/components/investments/ImportStatementDialog', () => ({ ImportStatementDialog: () => null }));
+vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: vi.fn() }) }));
+vi.mock('@/integrations/supabase/client', () => ({ supabase: {} }));
+vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: null }) }));
+
+function at(path: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <Routes>
+          <Route path="/investments" element={<InvestmentsLayout />}>
+            <Route index element={<NetWorthPage />} />
+            <Route path=":classSlug" element={<InvestmentClassPage />} />
+            <Route path=":classSlug/:assetId" element={<InvestmentAssetPage />} />
+          </Route>
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+}
+
+describe('net worth page', () => {
+  it('leads with net worth, then links each class to its own page and lists bank accounts', () => {
+    at('/investments');
+    expect(screen.getByRole('heading', { name: 'Net worth' })).toBeInTheDocument();
+    expect(view.totals.netWorth).toBe(view.totals.value + 50000);
+    expect(screen.getByText(rupee(view.totals.netWorth))).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Mutual funds/ })).toHaveAttribute('href', '/investments/mutual-funds');
+    expect(screen.getByText('Example Bank')).toBeInTheDocument();
+    expect(screen.queryByText(/realised/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('class page', () => {
+  it("lists the class's holdings, each linking to its instrument page", () => {
+    at('/investments/mutual-funds');
+    expect(screen.getByRole('heading', { name: 'Mutual funds' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Example Index Fund/ })).toHaveAttribute('href', '/investments/mutual-funds/fund-a');
+    expect(screen.getByRole('link', { name: /Net worth/ })).toHaveAttribute('href', '/investments');
+  });
+
+  it('says so for a class the owner does not hold', () => {
+    at('/investments/not-a-class');
+    expect(screen.getByText('Nothing here')).toBeInTheDocument();
+  });
+});
+
+describe('instrument page', () => {
+  it('shows the returns strip and pages through transactions 25 at a time', () => {
+    at('/investments/mutual-funds/fund-a');
+    expect(screen.getByRole('heading', { name: 'Example Index Fund' })).toBeInTheDocument();
+    expect(screen.getByText('Invested value')).toBeInTheDocument();
+    expect(screen.getByText('1–25 of 30')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Older →'));
+    expect(screen.getByText('26–30 of 30')).toBeInTheDocument();
+  });
+
+  it('says so for an asset id that does not exist', () => {
+    at('/investments/mutual-funds/missing');
+    expect(screen.getByText('Nothing here')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Mutual funds/ })).toHaveAttribute('href', '/investments/mutual-funds');
+  });
+});

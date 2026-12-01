@@ -927,6 +927,11 @@ export function computePortfolio(input: {
     })
     .sort((a, b) => (b.value ?? 0) - (a.value ?? 0) || b.units - a.units);
 
+  return { holdings, totals: totalsOf(holdings) };
+}
+
+/** Totals over any set of holdings: the whole portfolio, or one class. */
+export function totalsOf(holdings: Holding[]): PortfolioTotals {
   let value = 0n;
   let cash = 0n;
   let invested = 0n;
@@ -964,18 +969,15 @@ export function computePortfolio(input: {
   }
 
   return {
-    holdings,
-    totals: {
-      value: rupees(value),
-      cash: rupees(cash),
-      netWorth: rupees(value + cash),
-      valueOnlyCount,
-      invested: rupees(invested),
-      unrealisedGain: rupees(unrealised),
-      realisedGain: rupees(realised),
-      xirr: xirrComputable ? xirr(flows) : null,
-      excludedCount,
-      unpricedCount,
-    },
+    value: rupees(value),
+    cash: rupees(cash),
+    netWorth: rupees(value + cash),
+    valueOnlyCount,
+    invested: rupees(invested),
+    unrealisedGain: rupees(unrealised),
+    realisedGain: rupees(realised),
+    xirr: xirrComputable ? xirr(flows) : null,
+    excludedCount,
+    unpricedCount,
   };
 }
