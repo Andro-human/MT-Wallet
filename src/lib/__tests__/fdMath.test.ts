@@ -1,12 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import {
+  FD_CONVENTIONS,
   addMonths,
   discountedMonthlyRate,
   fdFigures,
   parseFdTerms,
   yearFraction,
+  type FdConvention,
   type FdTerms,
 } from '../fdMath';
+
+const TEST_CONVENTION: FdConvention = {
+  id: 'test',
+  bank: 'Example Bank',
+  periodAccrual: 'actual_days',
+  dayBasis: '365',
+  simpleBelowDays: 181,
+  monthlyPayout: 'discounted',
+  source: 'test',
+};
 
 const terms = (over: Partial<FdTerms>): FdTerms => ({
   startDate: '2025-01-01',
@@ -14,7 +26,7 @@ const terms = (over: Partial<FdTerms>): FdTerms => ({
   ratePercent: 7,
   interest: 'cumulative',
   frequency: 'quarterly',
-  dayBasis: '365',
+  convention: TEST_CONVENTION,
   onMaturity: 'pay',
   ...over,
 });
@@ -73,7 +85,8 @@ describe('fdFigures', () => {
   it('pays simple interest for a simple deposit, on the leap-year basis when asked', () => {
     const base = { interest: 'simple' as const, ratePercent: 10, startDate: '2027-12-01', maturityDate: '2028-03-01' };
     expect(fdFigures(100000, terms(base), '2028-03-01').maturityAmount).toBe(102493.15);
-    expect(fdFigures(100000, terms({ ...base, dayBasis: 'actual' }), '2028-03-01').maturityAmount).toBe(102488.66);
+    const leapBasis = { ...TEST_CONVENTION, dayBasis: 'actual' as const };
+    expect(fdFigures(100000, terms({ ...base, convention: leapBasis }), '2028-03-01').maturityAmount).toBe(102488.66);
   });
 
   it('pays quarterly interest as P x r / 4, keeping value at the principal', () => {
@@ -112,6 +125,35 @@ describe('fdFigures', () => {
   });
 });
 
+describe('bank conventions', () => {
+  it('compounds a flat r/4 a quarter for a flat-accrual bank', () => {
+    const flat = { ...TEST_CONVENTION, periodAccrual: 'flat' as const };
+    expect(fdFigures(100000, terms({ convention: flat }), '2025-07-01').accruedValue).toBe(103530.63);
+  });
+
+  it("follows Kotak's rules: actual days, 366 in a leap year", () => {
+    const f = fdFigures(
+      100000,
+      terms({ convention: FD_CONVENTIONS.kotak, startDate: '2027-11-01', maturityDate: '2029-02-01' }),
+      '2029-02-01',
+    );
+    expect(f.maturityAmount).toBe(109077.07);
+  });
+
+  it("pays simple interest below Kotak's 181-day cutoff", () => {
+    const short = terms({ convention: FD_CONVENTIONS.kotak, startDate: '2028-01-01', maturityDate: '2028-06-29' });
+    expect(fdFigures(100000, short, '2028-06-29')).toMatchObject({ shortTenure: true, maturityAmount: 103442.62 });
+    const atCutoff = terms({ convention: FD_CONVENTIONS.kotak, startDate: '2028-01-01', maturityDate: '2028-06-30' });
+    expect(fdFigures(100000, atCutoff, '2028-06-30').shortTenure).toBe(false);
+  });
+
+  it('pays monthly at r/12 for a bank that does not discount', () => {
+    const flatMonthly = { ...TEST_CONVENTION, monthlyPayout: 'flat' as const };
+    const f = fdFigures(100000, terms({ interest: 'payout', frequency: 'monthly', convention: flatMonthly }), '2025-01-01');
+    expect(f.payouts[0].amount).toBe(583.33);
+  });
+});
+
 describe('parseFdTerms', () => {
   const stored = {
     bank: 'Example Bank',
@@ -120,7 +162,7 @@ describe('parseFdTerms', () => {
     rate: 7,
     interest: 'cumulative',
     frequency: 'monthly',
-    day_basis: 'actual',
+    convention: 'kotak',
     on_maturity: 'renew_all',
   };
 
@@ -131,14 +173,14 @@ describe('parseFdTerms', () => {
       ratePercent: 7,
       interest: 'cumulative',
       frequency: 'monthly',
-      dayBasis: 'actual',
+      convention: FD_CONVENTIONS.kotak,
       onMaturity: 'renew_all',
     });
   });
 
   it('defaults the optional fields', () => {
-    const { frequency: _f, day_basis: _d, on_maturity: _o, ...required } = stored;
-    expect(parseFdTerms(required)).toMatchObject({ frequency: 'quarterly', dayBasis: '365', onMaturity: 'pay' });
+    const { frequency: _f, on_maturity: _o, ...required } = stored;
+    expect(parseFdTerms(required)).toMatchObject({ frequency: 'quarterly', onMaturity: 'pay' });
   });
 
   it('refuses terms that cannot be valued', () => {
@@ -147,5 +189,7 @@ describe('parseFdTerms', () => {
     expect(parseFdTerms({ ...stored, rate: 0 })).toBeNull();
     expect(parseFdTerms({ ...stored, interest: 'other' })).toBeNull();
     expect(parseFdTerms({ ...stored, start_date: '1/1/2025' })).toBeNull();
+    expect(parseFdTerms({ ...stored, convention: 'unknown_bank' })).toBeNull();
+    expect(parseFdTerms({ ...stored, convention: undefined })).toBeNull();
   });
 });

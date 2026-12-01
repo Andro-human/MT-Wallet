@@ -25,6 +25,7 @@ const fdTerms = (over: Record<string, unknown> = {}) => ({
   rate: 7,
   interest: 'cumulative',
   frequency: 'quarterly',
+  convention: 'kotak',
   ...over,
 });
 

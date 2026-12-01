@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { format } from 'date-fns';
 import {
   Dialog,
@@ -12,9 +12,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { ComboboxSelect } from '@/components/ui/ComboboxSelect';
 import { useToast } from '@/hooks/use-toast';
-import { useBankAccounts } from '@/hooks/useBankAccounts';
 import {
   manualRequests,
   useManualEntry,
@@ -23,10 +21,10 @@ import {
 } from '@/hooks/useManualInvestments';
 import type { FundHolding } from '@/hooks/useInvestments';
 import {
+  FD_CONVENTIONS,
   addMonths,
   daysBetween,
   fdFigures,
-  type FdDayBasis,
   type FdFrequency,
   type FdInterest,
   type FdOnMaturity,
@@ -66,9 +64,8 @@ interface FdDialogProps {
 export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDialogProps) {
   const { toast } = useToast();
   const save = useManualEntry();
-  const { data: accounts = [] } = useBankAccounts();
 
-  const [bank, setBank] = useState('');
+  const [convention, setConvention] = useState('kotak');
   const [label, setLabel] = useState('');
   const [principal, setPrincipal] = useState('');
   const [startDate, setStartDate] = useState('');
@@ -78,12 +75,11 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
   const [rate, setRate] = useState('');
   const [interest, setInterest] = useState<FdInterest>('cumulative');
   const [frequency, setFrequency] = useState<FdFrequency>('quarterly');
-  const [dayBasis, setDayBasis] = useState<FdDayBasis>('365');
   const [onMaturity, setOnMaturity] = useState<FdOnMaturity>('pay');
 
   useEffect(() => {
     if (!open) return;
-    setBank(draft.bank);
+    setConvention(FD_CONVENTIONS[draft.convention] ? draft.convention : 'kotak');
     setLabel(draft.label ?? '');
     setPrincipal(draft.principal > 0 ? String(draft.principal) : '');
     setStartDate(draft.start_date);
@@ -93,7 +89,6 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
     setRate(draft.rate > 0 ? String(draft.rate) : '');
     setInterest(draft.interest);
     setFrequency(draft.frequency);
-    setDayBasis(draft.day_basis);
     setOnMaturity(draft.on_maturity);
     save.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -104,29 +99,26 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
     setMaturityDate(addDays(addMonths(start, Number(months) || 0), Number(days) || 0));
   };
 
-  const bankOptions = useMemo(
-    () => [...new Set(accounts.map((a) => a.bankName).filter(Boolean))].sort(),
-    [accounts],
-  );
+  const rules = FD_CONVENTIONS[convention];
 
   const principalValue = MONEY.test(principal) ? Number(principal) : NaN;
   const rateValue = Number(rate);
   const problems: string[] = [];
-  if (!bank.trim()) problems.push('Name the bank.');
+  if (!rules) problems.push('Pick the bank.');
   if (!(principalValue > 0)) problems.push('Enter the amount deposited, in rupees with up to 2 decimals.');
   if (!DATE.test(startDate) || !DATE.test(maturityDate)) problems.push('Enter both dates.');
   else if (maturityDate <= startDate) problems.push('Maturity must be after the start date.');
   if (!(rateValue > 0 && rateValue <= 50)) problems.push('Enter the interest rate, % a year.');
   const valid = problems.length === 0;
 
-  const terms: FdTerms | null = valid
+  const terms: FdTerms | null = valid && rules
     ? {
         startDate,
         maturityDate,
         ratePercent: rateValue,
         interest,
         frequency,
-        dayBasis,
+        convention: rules,
         onMaturity,
       }
     : null;
@@ -136,7 +128,8 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
     if (!terms) return;
     const form: FdForm = {
       ...draft,
-      bank: bank.trim(),
+      bank: rules.bank,
+      convention: rules.id,
       label: label.trim() || undefined,
       principal: principalValue,
       start_date: startDate,
@@ -144,7 +137,6 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
       rate: rateValue,
       interest,
       frequency,
-      day_basis: dayBasis,
       on_maturity: onMaturity,
     };
     try {
@@ -174,7 +166,18 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
               <Label className={labelClass}>Bank</Label>
-              <ComboboxSelect value={bank} onChange={setBank} options={bankOptions} placeholder="Pick or type" />
+              <Select value={convention} onValueChange={setConvention}>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {Object.values(FD_CONVENTIONS).map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.bank}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="fd-label" className={labelClass}>
@@ -303,7 +306,7 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5">
             <div className="space-y-1.5">
               <Label className={labelClass}>On maturity</Label>
               <Select value={onMaturity} onValueChange={(v) => setOnMaturity(v as FdOnMaturity)}>
@@ -314,18 +317,6 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
                   <SelectItem value="pay">Paid to my account</SelectItem>
                   <SelectItem value="renew_principal">Renew the principal, pay the interest</SelectItem>
                   <SelectItem value="renew_all">Renew principal and interest</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label className={labelClass}>Days in a year</Label>
-              <Select value={dayBasis} onValueChange={(v) => setDayBasis(v as FdDayBasis)}>
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="365">Always 365</SelectItem>
-                  <SelectItem value="actual">366 in a leap year</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -361,9 +352,12 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
               </p>
               {figures.shortTenure && interest === 'cumulative' && (
                 <p className="text-2xs text-muted-foreground">
-                  Under 6 months, so it earns simple interest, as banks pay it.
+                  Under {terms.convention.simpleBelowDays} days, so it earns simple interest, as the bank pays it.
                 </p>
               )}
+              <p className="text-2xs text-muted-foreground">
+                Interest is worked out the way {terms.convention.bank} counts it.
+              </p>
               {figures.estimate && (
                 <p className="text-2xs text-muted-foreground">
                   Banks differ on part periods and on half-yearly or yearly payouts, so this can be

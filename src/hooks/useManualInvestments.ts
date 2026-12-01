@@ -1,12 +1,15 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useProfile } from './useProfile';
-import type { FdDayBasis, FdFrequency, FdInterest, FdOnMaturity } from '@/lib/fdMath';
+import type { FdFrequency, FdInterest, FdOnMaturity } from '@/lib/fdMath';
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
 
 export interface FdForm {
   asset_id: string;
+  /** The convention's bank name. */
   bank: string;
+  /** A key of FD_CONVENTIONS: how this bank counts interest. */
+  convention: string;
   label?: string;
   principal: number;
   start_date: string;
@@ -14,7 +17,6 @@ export interface FdForm {
   rate: number;
   interest: FdInterest;
   frequency: FdFrequency;
-  day_basis: FdDayBasis;
   on_maturity: FdOnMaturity;
   renewed_from?: string;
 }
