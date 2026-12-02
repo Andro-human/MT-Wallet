@@ -379,6 +379,17 @@ function consume(lots: Lot[], want: bigint, from: 'oldest' | 'newest') {
   return { cost, shortfall: remaining };
 }
 
+/** Takes back the purchase a reversal undoes: the newest lot with the same units and cost,
+ *  else the newest with the same units, else the newest lots. */
+function reverseLot(lots: Lot[], units: bigint, cost: bigint) {
+  const sameUnits = lots.flatMap((l, i) => (l.units === units ? [i] : []));
+  const exact = sameUnits.filter((i) => lots[i].cost === cost);
+  const match = exact.length > 0 ? exact[exact.length - 1] : sameUnits[sameUnits.length - 1];
+  if (match === undefined) return consume(lots, units, 'newest');
+  const [lot] = lots.splice(match, 1);
+  return { cost: lot.cost, shortfall: 0n };
+}
+
 // Lots are kept per account_ref: a redemption from one folio cannot consume
 // units bought in another.
 function walkAccount(txns: LedgerTxn[], amountOf: AmountOf, tolerance: bigint): AccountResult {
@@ -428,7 +439,7 @@ function walkAccount(txns: LedgerTxn[], amountOf: AmountOf, tolerance: bigint): 
       if (paid !== 0n) out.flows.push({ date: t.date, paise: paid });
     } else if (t.type === 'reversal') {
       if (units < 0n) {
-        const { shortfall } = consume(out.lots, -units, 'newest');
+        const { shortfall } = reverseLot(out.lots, -units, -amount);
         if (shortfall > tolerance) out.incomplete = true;
       } else if (units > 0n) {
         out.lots.push({ units, cost: amount > 0n ? amount : 0n });
@@ -1074,7 +1085,8 @@ export function totalsOf(holdings: Holding[]): PortfolioTotals {
       dayBase += toPaise(h.dayChange.base);
       if (daySince === null || h.dayChange.since < daySince) daySince = h.dayChange.since;
     }
-    if (h.held && h.value === null) unpricedCount += 1;
+    const unpriced = h.held && h.value === null;
+    if (unpriced) unpricedCount += 1;
     if (h.valueOnly) {
       valueOnlyCount += 1;
       continue;
@@ -1091,7 +1103,7 @@ export function totalsOf(holdings: Holding[]): PortfolioTotals {
       estimatedPaise += toPaise(h.estimated.amount);
       estimatedCount += h.estimated.count;
     }
-    invested += toPaise(h.invested);
+    if (!unpriced) invested += toPaise(h.invested);
     realised += toPaise(h.realisedGain);
     if (h.unrealisedGain !== null) unrealised += toPaise(h.unrealisedGain);
     flows.push(...h.flows);

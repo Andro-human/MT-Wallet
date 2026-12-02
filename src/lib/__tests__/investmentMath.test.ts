@@ -223,6 +223,18 @@ describe('reversal', () => {
     expect(h.invested).toBe(0);
   });
 
+  it('takes back the purchase it matches, not the newest one', () => {
+    const txns = [
+      buy('2025-01-05', 100, 10000),
+      buy('2025-02-05', 50, 6000),
+      txn({ date: '2025-02-07', type: 'reversal', units: -100, amount: -10000 }),
+    ];
+    const h = computeHolding('fund-a', txns, null);
+    expect(h.units).toBe(50);
+    expect(h.invested).toBe(6000);
+    expect(h.incompleteHistory).toBe(false);
+  });
+
   it('finds a same-day buy even when the reversal row comes first', () => {
     const txns = [
       txn({ date: '2025-02-05', type: 'reversal', units: -50, amount: -6000 }),
@@ -296,14 +308,14 @@ describe('no price available', () => {
     expect(h.priceDate).toBeNull();
   });
 
-  it('is counted, and withholds a portfolio XIRR that would be understated', () => {
+  it('is counted, left out of invested value, and withholds a portfolio XIRR that would be understated', () => {
     const p = computePortfolio({
       transactions: [...txns, buy('2025-01-01', 10, 1000, { assetId: 'fund-b' })],
       prices: [price('2026-01-01', 110, 'fund-b')],
     });
     expect(p.totals.unpricedCount).toBe(1);
     expect(p.totals.value).toBe(1100);
-    expect(p.totals.invested).toBe(11000);
+    expect(p.totals.invested).toBe(1000);
     expect(p.totals.unrealisedGain).toBe(100);
     expect(p.totals.xirr).toBeNull();
   });

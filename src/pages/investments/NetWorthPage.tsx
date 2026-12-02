@@ -281,8 +281,8 @@ export default function NetWorthPage() {
               <CdslTotalsNote totals={totals} className="space-y-1" />
               {totals.unpricedCount > 0 && (
                 <p>
-                  {plural(totals.unpricedCount, 'holding')} without a price yet, so current value and returns are
-                  understated and XIRR is withheld.
+                  {plural(totals.unpricedCount, 'holding')} without a price yet, left out of current value, invested
+                  value and returns until priced. XIRR is withheld.
                 </p>
               )}
             </div>
