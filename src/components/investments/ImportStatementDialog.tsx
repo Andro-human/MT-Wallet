@@ -38,6 +38,7 @@ const KIND_LABEL: Record<string, string> = {
   groww_contract_note: 'Groww contract note',
   epf_passbook: 'EPF passbook',
   coindcx_trades: 'CoinDCX trade report',
+  cdsl_cas: 'CDSL statement',
 };
 
 const describeStatement = (s: ImportPreview['statement']) => {

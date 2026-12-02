@@ -7,7 +7,15 @@ import { BalanceRow, FdRow } from '@/components/investments/ManualHoldingRows';
 import { useInvestmentActions } from '@/components/investments/investmentActions';
 import { BackLink, HoldingRow, ReturnsStrip, Stat, statFigure } from '@/components/investments/HoldingParts';
 import { HOLDING_NOUN, PRICED, day, plural, rupee } from '@/components/investments/format';
-import { useFundPerformance, useInvestmentHistory, useInvestments, type AssetClassView, type FundHolding } from '@/hooks/useInvestments';
+import {
+  useCdslCheck,
+  useFundPerformance,
+  useInvestmentHistory,
+  useInvestments,
+  type AssetClassView,
+  type FundHolding,
+} from '@/hooks/useInvestments';
+import { CdslClassNotice } from '@/components/investments/CdslNotice';
 import { useBenchmarkComparison } from '@/hooks/useBenchmarkComparison';
 import { BenchmarkPicker, BenchmarkSummary } from '@/components/investments/BenchmarkSummary';
 import { FundPerformanceSection } from '@/components/investments/FundPerformance';
@@ -79,6 +87,7 @@ export default function InvestmentClassPage() {
   const bench = useBenchmarkComparison(inClass, chartView === 'benchmark', prefs.period, prefs.benchmark);
   const benchView = chartView === 'benchmark' && bench.available;
   const perf = useFundPerformance();
+  const cdsl = useCdslCheck();
 
   if (isLoading) {
     return (
@@ -156,6 +165,7 @@ export default function InvestmentClassPage() {
       <p className="mb-6 text-2xs text-muted-foreground">
         <ClassNote c={c} />
       </p>
+      {c.key === 'mutual_fund' && <CdslClassNotice check={cdsl.check} />}
 
       {c.key !== 'bank' && (
         <GrowthChart

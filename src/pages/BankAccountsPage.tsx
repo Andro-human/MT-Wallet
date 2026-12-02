@@ -49,11 +49,16 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 
+const SHOW_UNUSED_KEY = 'bank-accounts:show-unused';
+
+/** An account the owner likely never uses: no spend, no balance stated by SMS, not marked as a card. */
+const isUnused = (a: { available?: unknown; isCard?: boolean }, spent: number) => spent === 0 && !a.available && !a.isCard;
+
 export default function BankAccountsPage() {
   const navigate = useNavigate();
   const { toast } = useToast();
   const { data: bankAccounts = [], isLoading } = useBankAccounts();
-  const { byRawAccount } = useEntityTotals();
+  const { byRawAccount, isLoading: totalsLoading } = useEntityTotals();
 
   // An account's spend is the sum over every raw account aliased into it, or
   // the merged rows would report zero against a real balance.
@@ -78,6 +83,30 @@ export default function BankAccountsPage() {
         return d !== 0 ? d : a.display.localeCompare(b.display);
       }),
     [bankAccounts, spendFor],
+  );
+  const [showUnused, setShowUnused] = useState(() => {
+    try {
+      return localStorage.getItem(SHOW_UNUSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleUnused = () => {
+    const next = !showUnused;
+    setShowUnused(next);
+    try {
+      localStorage.setItem(SHOW_UNUSED_KEY, next ? '1' : '0');
+    } catch {
+      // Remembering the choice is a convenience only.
+    }
+  };
+  const unusedCount = useMemo(
+    () => (totalsLoading ? 0 : ranked.filter((a) => isUnused(a, spendFor(a))).length),
+    [ranked, spendFor, totalsLoading],
+  );
+  const shown = useMemo(
+    () => (showUnused || totalsLoading ? ranked : ranked.filter((a) => !isUnused(a, spendFor(a)))),
+    [ranked, showUnused, spendFor, totalsLoading],
   );
   const maxAccountSpent = useMemo(
     () => ranked.reduce((m, a) => Math.max(m, spendFor(a)), 0),
@@ -303,6 +332,20 @@ export default function BankAccountsPage() {
           <p className="text-base text-muted-foreground">
             {bankAccounts.length} account{bankAccounts.length !== 1 ? 's' : ''}
             {aliases.length > 0 && ` · ${aliases.length} alias${aliases.length !== 1 ? 'es' : ''}`}
+            {unusedCount > 0 && (
+              <>
+                {' · '}
+                <button
+                  type="button"
+                  onClick={toggleUnused}
+                  aria-pressed={showUnused}
+                  className="underline decoration-dotted underline-offset-4 hover:text-foreground transition-colors"
+                  title="Accounts with no spend, no balance from SMS and not marked as a card"
+                >
+                  {showUnused ? `hide ${unusedCount} with ₹0` : `${unusedCount} with ₹0 hidden`}
+                </button>
+              </>
+            )}
           </p>
         </motion.div>
 
@@ -338,7 +381,7 @@ export default function BankAccountsPage() {
           </motion.div>
         ) : (
           <div>
-            {ranked.map((account, i) => {
+            {shown.map((account, i) => {
             const key = `${account.bankName}|${account.accountLast4}`;
             const accountAliases = getAliasesForTarget(account.bankName, account.accountLast4);
             const hasAliases = accountAliases.length > 0;
