@@ -6,8 +6,9 @@ import { BalanceRow, FdRow } from '@/components/investments/ManualHoldingRows';
 import { useInvestmentActions } from '@/components/investments/investmentActions';
 import { BackLink, HoldingFacts, Ledger, ReturnsStrip } from '@/components/investments/HoldingParts';
 import { unitPlaces } from '@/components/investments/format';
-import { useFundPerformance, useInvestmentHistory, useInvestments } from '@/hooks/useInvestments';
+import { useCdslCheck, useFundPerformance, useInvestmentHistory, useInvestments } from '@/hooks/useInvestments';
 import { FundStanding } from '@/components/investments/FundPerformance';
+import { CdslFundNotice } from '@/components/investments/CdslNotice';
 import { GrowthChart } from '@/components/investments/GrowthChart';
 import { seriesOf } from '@/lib/investmentHistory';
 import { xirrSpanDays } from '@/lib/investmentMath';
@@ -26,6 +27,7 @@ export default function InvestmentAssetPage() {
   const { history, isLoading: historyLoading } = useInvestmentHistory();
   const prefs = useChartPrefs();
   const perf = useFundPerformance();
+  const cdsl = useCdslCheck();
   const charted = !!h && h.kind !== 'cash' && !h.valueOnly && !h.incompleteHistory;
   const growth = useMemo(
     () =>
@@ -126,6 +128,7 @@ export default function InvestmentAssetPage() {
           <div className="mb-8">
             <HoldingFacts holding={h} showDay={false} />
           </div>
+          {h.asset.asset_class === 'mutual_fund' && <CdslFundNotice check={cdsl.check} assetId={h.assetId} />}
           {charted && chart}
           {h.asset.asset_class === 'mutual_fund' && h.asset.amfi_code && (
             <FundStanding perf={perf.data?.get(h.asset.amfi_code)} loading={perf.isLoading} />

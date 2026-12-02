@@ -28,6 +28,10 @@ export interface BrokerMailView {
   lastProcessed: BrokerMailRow | null;
   attention: BrokerMailRow[];
   pendingCount: number;
+  /** Period end of the latest detailed CAS imported, by email or upload. */
+  lastCasEnd: string | null;
+  /** Period end of the latest CDSL statement imported. */
+  lastCdslEnd: string | null;
 }
 
 const FAST_REFRESH_MS = 5_000;
@@ -41,7 +45,15 @@ export function useBrokerMail(checking = false) {
     refetchInterval: (query) => (checking || (query.state.data?.pendingCount ?? 0) > 0 ? FAST_REFRESH_MS : false),
     queryFn: async (): Promise<BrokerMailView> => {
       const columns = 'id, kind, status, code, internal_date, updated_at, payload';
-      const [status, processed, attention, pending] = await Promise.all([
+      const latestImport = (kind: string) =>
+        db
+          .from('statement_imports')
+          .select('period_end')
+          .eq('user_id', user!.id)
+          .eq('source_kind', kind)
+          .order('period_end', { ascending: false })
+          .limit(1);
+      const [status, processed, attention, pending, cas, cdsl] = await Promise.all([
         db.from('price_source_status').select('last_success_at, last_error_at, last_error').eq('source', 'gmail-broker').maybeSingle(),
         db
           .from('broker_email_queue')
@@ -62,8 +74,10 @@ export function useBrokerMail(checking = false) {
           .select('id', { count: 'exact', head: true })
           .eq('user_id', user!.id)
           .in('status', ['pending', 'processing']),
+        latestImport('cas_detailed'),
+        latestImport('cdsl_cas'),
       ]);
-      for (const r of [status, processed, attention, pending]) if (r.error) throw r.error;
+      for (const r of [status, processed, attention, pending, cas, cdsl]) if (r.error) throw r.error;
       const s = status.data;
       const errorIsNewer = s?.last_error_at && (!s.last_success_at || s.last_error_at > s.last_success_at);
       return {
@@ -73,6 +87,8 @@ export function useBrokerMail(checking = false) {
         lastProcessed: processed.data?.[0] ?? null,
         attention: attention.data ?? [],
         pendingCount: pending.count ?? 0,
+        lastCasEnd: cas.data?.[0]?.period_end ?? null,
+        lastCdslEnd: cdsl.data?.[0]?.period_end ?? null,
       };
     },
   });
@@ -132,5 +148,22 @@ export function useRetryBrokerMail() {
       if (!reply.ok) throw new Error(reply.error ?? 'Could not retry that email.');
     },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [KEY] }),
+  });
+}
+
+/** Imports one emailed statement that the PAN did not open. gcTime 0: the variables hold the password. */
+export function useStatementPassword() {
+  const { data: profile } = useProfile();
+  const queryClient = useQueryClient();
+  return useMutation<void, Error, { queueId: string; password: string }>({
+    gcTime: 0,
+    mutationFn: async ({ queueId, password }) => {
+      const reply = await post(profile?.api_key, 'statement-password', { queue_id: queueId, password });
+      if (!reply.ok) throw new Error(reply.error ?? 'Could not import that statement.');
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: [KEY] });
+      queryClient.invalidateQueries({ queryKey: ['investments'] });
+    },
   });
 }
