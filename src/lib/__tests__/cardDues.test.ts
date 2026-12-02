@@ -28,14 +28,14 @@ const txn = (over: Partial<CardTxn>): CardTxn => ({
 const none = { duplicateExcludeIds: new Set<string>(), refundTotals: {}, refundAllocations: {} };
 
 describe('card dues', () => {
-  it("sums a card's counted debits across its merged accounts", () => {
+  it("sums a card's debits across its merged accounts", () => {
     const rows = [txn({ amount: 500 }), txn({ amount: 250, bank_name: 'Example Bank' })];
     const out = cardDues([card], rows, none);
     expect(out.total).toBe(750);
-    expect(out.cards[0]).toMatchObject({ spent: 750, count: 2 });
+    expect(out.cards[0]).toMatchObject({ charged: 750, count: 2 });
   });
 
-  it('leaves out credits, other accounts, duplicates, non-counted rows, and refunds', () => {
+  it('leaves out credits, other accounts, duplicates and refunds, but keeps charges not counted as spending', () => {
     const dup = txn({ amount: 900 });
     const refunded = txn({ amount: 400 });
     const rows = [
@@ -51,7 +51,7 @@ describe('card dues', () => {
       refundTotals: { [refunded.id]: 150 },
       refundAllocations: {},
     });
-    expect(out.total).toBe(300 + 250);
+    expect(out.total).toBe(300 + 600 + 250);
   });
 
   it('starts the month at midnight IST', () => {

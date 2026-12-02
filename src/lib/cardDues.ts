@@ -1,4 +1,4 @@
-import { classifyTransaction, netAmount, type DuplicateExcludeSet, type RefundAllocationsMap, type RefundTotalsMap } from './transactionMath';
+import { netAmount, type DuplicateExcludeSet, type RefundAllocationsMap, type RefundTotalsMap } from './transactionMath';
 
 export interface CardAccount {
   display: string;
@@ -23,8 +23,8 @@ export interface CardTxn {
 
 export interface CardDue<A extends CardAccount = CardAccount> {
   card: A;
-  /** Counted spend this month, net of refunds. */
-  spent: number;
+  /** Charged to the card, net of refunds. */
+  charged: number;
   count: number;
 }
 
@@ -34,7 +34,12 @@ export function istMonthStart(now = new Date()): string {
   return `${ym}-01T00:00:00+05:30`;
 }
 
-/** Each card's counted spend over `txns`, using the app's counting rule on debits. */
+/**
+ * What each card is owed over `txns`: every debit on it, net of refunds,
+ * whether or not it counts as spending. A gift card or wallet load left out of
+ * spending, so its later purchases are not counted twice, is still billed.
+ * Only confirmed duplicates are left out.
+ */
 export function cardDues<A extends CardAccount>(
   cards: A[],
   txns: CardTxn[],
@@ -42,7 +47,7 @@ export function cardDues<A extends CardAccount>(
 ): { cards: CardDue<A>[]; total: number } {
   const byRaw = new Map<string, CardDue<A>>();
   const dues = cards.map((card) => {
-    const due: CardDue<A> = { card, spent: 0, count: 0 };
+    const due: CardDue<A> = { card, charged: 0, count: 0 };
     for (const r of card.rawAccounts) byRaw.set(`${r.bankName}|${r.accountLast4}`, due);
     return due;
   });
@@ -50,12 +55,14 @@ export function cardDues<A extends CardAccount>(
     if (t.direction === 'credit') continue;
     const due = byRaw.get(`${t.bank_name ?? ''}|${t.account_last4 ?? ''}`);
     if (!due) continue;
-    if (classifyTransaction(t, ctx) !== 'real') continue;
-    due.spent += netAmount(t, ctx.refundTotals);
+    if (ctx.duplicateExcludeIds.has(t.id)) continue;
+    const net = netAmount(t, ctx.refundTotals);
+    if (net <= 0) continue;
+    due.charged += net;
     due.count += 1;
   }
-  dues.sort((a, b) => b.spent - a.spent);
-  return { cards: dues, total: dues.reduce((s, d) => s + d.spent, 0) };
+  dues.sort((a, b) => b.charged - a.charged);
+  return { cards: dues, total: dues.reduce((s, d) => s + d.charged, 0) };
 }
 
 /** yyyy-MM of an instant, in IST. */

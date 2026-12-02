@@ -114,12 +114,12 @@ function CardRow({ due }: { due: CardDue<BankAccountInfo> }) {
           {card.display}
         </span>
         <span className="flex items-baseline gap-2 shrink-0">
-          <span className="amount text-sm">{rupee(due.spent)}</span>
+          <span className="amount text-sm">{rupee(due.charged)}</span>
           <ChevronRight className="w-3.5 h-3.5 self-center text-muted-foreground" />
         </span>
       </div>
       <div className="mt-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
-        <span>spent this month · {plural(due.count, 'transaction')}</span>
+        <span>charged this month · {plural(due.count, 'transaction')}</span>
         {card.available && (
           <span className="amount">available limit {formatINR(card.available.value, true)}</span>
         )}
@@ -174,8 +174,8 @@ export default function NetWorthPage() {
     : historyLoading || (worthView && (duesHistory.isLoading || dues.isLoading || !worth));
   const hasCards = dues.cards.length > 0;
   const [showIdleCards, setShowIdleCards] = useState(false);
-  const spentCards = dues.cards.filter((d) => d.spent > 0);
-  const idleCards = dues.cards.filter((d) => d.spent <= 0);
+  const chargedCards = dues.cards.filter((d) => d.charged > 0);
+  const idleCards = dues.cards.filter((d) => d.charged <= 0);
   const netWorth = totals ? totals.netWorth - dues.total : null;
   const today1D = totals?.dayChange ?? null;
 
@@ -397,28 +397,29 @@ export default function NetWorthPage() {
               <section>
                 <div className="flex items-baseline justify-between gap-3 border-b border-border/60 pb-1.5">
                   <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground">
-                    Liabilities · {hasCards ? `${plural(spentCards.length, 'card')} with spend` : 'cards'}
+                    Liabilities · {hasCards ? `${plural(chargedCards.length, 'card')} with charges` : 'cards'}
                   </h2>
                   {hasCards && <span className="amount text-sm">{rupee(dues.total)}</span>}
                 </div>
                 {hasCards ? (
                   <>
-                    {[...spentCards, ...(showIdleCards ? idleCards : [])].map((d) => (
+                    {[...chargedCards, ...(showIdleCards ? idleCards : [])].map((d) => (
                       <CardRow key={`${d.card.bankName}|${d.card.accountLast4}`} due={d} />
                     ))}
-                    {spentCards.length === 0 && !showIdleCards && (
-                      <p className="py-3 text-xs text-muted-foreground">No card spend yet this month.</p>
+                    {chargedCards.length === 0 && !showIdleCards && (
+                      <p className="py-3 text-xs text-muted-foreground">No card charges yet this month.</p>
                     )}
                     {idleCards.length > 0 && (
                       <button
                         onClick={() => setShowIdleCards((v) => !v)}
                         className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary/70 hover:text-primary transition-colors"
                       >
-                        {showIdleCards ? 'Hide' : 'Show'} {plural(idleCards.length, 'card')} with no spend
+                        {showIdleCards ? 'Hide' : 'Show'} {plural(idleCards.length, 'card')} with no charges
                       </button>
                     )}
                     <p className="mt-2 text-2xs text-muted-foreground">
-                      Card dues are this calendar month's counted spend, in IST, on the cards you marked.
+                      Card dues are everything charged to the cards you marked this calendar month, in IST, less
+                      refunds, including charges you don't count as spending, like a gift card load.
                     </p>
                   </>
                 ) : (
