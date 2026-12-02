@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useQueries, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
@@ -10,8 +10,11 @@ import {
   type AssetTxnType,
   type Holding,
   type LedgerTxn,
+  totalsOf,
   type PortfolioTotals,
 } from '@/lib/investmentMath';
+import { portfolioHistory, type FxPoint, type HistoryMonth, type MonthPrice } from '@/lib/investmentHistory';
+import type { BenchmarkKey, BenchmarkPrice } from '@/lib/benchmarkMath';
 
 const KEY = 'investments';
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
@@ -92,6 +95,7 @@ interface InvestmentData {
   transactions: AssetTransactionRow[];
   observations: ObservationRow[];
   prices: LatestPriceRow[];
+  recentPrices: Omit<LatestPriceRow, 'source'>[];
   fxRates: FxRateRow[];
   imports: StatementImportRow[];
   smsBalances: SmsBalanceRow[];
@@ -178,12 +182,26 @@ export interface FundHolding extends Holding {
 
 export type AssetClassKey = 'mutual_fund' | 'in_stock' | 'us_stock' | 'fd' | 'epf' | 'crypto' | 'bank';
 
+/** URL segment for each class page. */
+export const CLASS_SLUG: Record<AssetClassKey, string> = {
+  mutual_fund: 'mutual-funds',
+  in_stock: 'indian-stocks',
+  us_stock: 'us-stocks',
+  fd: 'fixed-deposits',
+  epf: 'epf',
+  crypto: 'crypto',
+  bank: 'bank',
+};
+
 export interface AssetClassView {
   key: AssetClassKey;
+  slug: string;
   label: string;
   holdings: FundHolding[];
   /** Rupees, priced holdings only. */
   value: number;
+  /** The same totals as the portfolio's, over this class alone. */
+  totals: PortfolioTotals;
   /** Latest period end among imports that feed this class. */
   holdingsAsOf: string | null;
   /** Newest and oldest price date among holdings still held. */
@@ -208,16 +226,31 @@ const CLASSES: { key: AssetClassKey; label: string; sources: string[] }[] = [
   { key: 'bank', label: 'Bank balances', sources: [] },
 ];
 
-export function useInvestments() {
+const toLedgerTxns = (rows: AssetTransactionRow[]): LedgerTxn[] =>
+  rows.map((t) => ({
+    id: t.id,
+    assetId: t.asset_id,
+    accountRef: t.account_ref,
+    date: t.txn_date,
+    type: t.txn_type,
+    rawType: t.raw_type,
+    units: t.units,
+    price: t.price,
+    amount: t.amount,
+    currency: t.currency,
+    amountInr: t.amount_inr,
+  }));
+
+function useInvestmentData() {
   const { user } = useAuth();
 
-  const query = useQuery({
+  return useQuery({
     queryKey: [KEY, user?.id],
     queryFn: async (): Promise<InvestmentData> => {
       if (!user) {
-        return { assets: [], transactions: [], observations: [], prices: [], fxRates: [], imports: [], smsBalances: [], accountAliases: [] };
+        return { assets: [], transactions: [], observations: [], prices: [], recentPrices: [], fxRates: [], imports: [], smsBalances: [], accountAliases: [] };
       }
-      const [assets, transactions, observations, prices, fxRates, imports, smsBalances, accountAliases] = await Promise.all([
+      const [assets, transactions, observations, prices, recentPrices, fxRates, imports, smsBalances, accountAliases] = await Promise.all([
         fetchAll<AssetRow>(() =>
           db
             .from('assets')
@@ -250,6 +283,15 @@ export function useInvestments() {
             .select('asset_id, price_date, price, currency, source')
             .order('asset_id', { ascending: true }),
         ),
+        // The previous price for the 1D change; RLS limits it to the owner's assets.
+        fetchAll<Omit<LatestPriceRow, 'source'>>(() =>
+          db
+            .from('asset_prices')
+            .select('asset_id, price_date, price, currency')
+            .gte('price_date', new Date(Date.now() - 10 * 86_400_000).toISOString().slice(0, 10))
+            .order('asset_id', { ascending: true })
+            .order('price_date', { ascending: true }),
+        ),
         // Only the last few weeks: a price is valued at the rate on or before its date.
         fetchAll<FxRateRow>(() =>
           db
@@ -271,28 +313,20 @@ export function useInvestments() {
         fetchSmsBalances(user.id),
         fetchAccountAliases(user.id),
       ]);
-      return { assets, transactions, observations, prices, fxRates, imports, smsBalances, accountAliases };
+      return { assets, transactions, observations, prices, recentPrices, fxRates, imports, smsBalances, accountAliases };
     },
     enabled: !!user,
   });
+}
+
+export function useInvestments() {
+  const query = useInvestmentData();
 
   const view = useMemo((): InvestmentsView | null => {
     const data = query.data;
     if (!data) return null;
 
-    const ledgerTxns: LedgerTxn[] = data.transactions.map((t) => ({
-      id: t.id,
-      assetId: t.asset_id,
-      accountRef: t.account_ref,
-      date: t.txn_date,
-      type: t.txn_type,
-      rawType: t.raw_type,
-      units: t.units,
-      price: t.price,
-      amount: t.amount,
-      currency: t.currency,
-      amountInr: t.amount_inr,
-    }));
+    const ledgerTxns = toLedgerTxns(data.transactions);
     const smsByAsset = latestSmsBalances(
       data.assets.filter((a) => a.asset_class === 'bank'),
       data.smsBalances,
@@ -316,21 +350,30 @@ export function useInvestments() {
       ...[...smsInUse].map(([assetId, sms]) => smsObservation(assetId, sms)),
     ];
 
+    const priced = (p: Omit<LatestPriceRow, 'source'>) => {
+      const rate = p.currency === 'INR' ? null : rateFor(data.fxRates, p.currency, p.price_date);
+      return {
+        assetId: p.asset_id,
+        date: p.price_date,
+        price: p.price,
+        currency: p.currency,
+        inrPerUnit: rate?.inr_per_unit ?? null,
+        rateDate: rate?.rate_date ?? null,
+      };
+    };
+    const latestDate = new Map(data.prices.map((p) => [p.asset_id, p.price_date]));
+    const previous = new Map<string, Omit<LatestPriceRow, 'source'>>();
+    for (const p of data.recentPrices) {
+      const latest = latestDate.get(p.asset_id);
+      if (latest && p.price_date < latest) previous.set(p.asset_id, p);
+    }
+
     const portfolio = computePortfolio({
       asOf: format(new Date(), 'yyyy-MM-dd'),
       assets: data.assets.map((a) => ({ id: a.id, assetClass: a.asset_class, terms: a.terms })),
       transactions: ledgerTxns,
-      prices: data.prices.map((p) => {
-        const rate = p.currency === 'INR' ? null : rateFor(data.fxRates, p.currency, p.price_date);
-        return {
-          assetId: p.asset_id,
-          date: p.price_date,
-          price: p.price,
-          currency: p.currency,
-          inrPerUnit: rate?.inr_per_unit ?? null,
-          rateDate: rate?.rate_date ?? null,
-        };
-      }),
+      prices: data.prices.map(priced),
+      previousPrices: [...previous.values()].map(priced),
       observations: valuedObservations.map((o) => ({
         assetId: o.asset_id,
         accountRef: o.account_ref,
@@ -398,9 +441,11 @@ export function useInvestments() {
         .sort();
       return {
         key,
+        slug: CLASS_SLUG[key],
         label,
         holdings: members,
         value: members.reduce((sum, h) => sum + (h.value ?? 0), 0),
+        totals: totalsOf(members),
         holdingsAsOf: asOf[asOf.length - 1] ?? null,
         pricesAsOf: priceDates[priceDates.length - 1] ?? null,
         oldestPriceDate: priceDates[0] ?? null,
@@ -422,6 +467,193 @@ export function useInvestments() {
     error: query.error,
     refetch: query.refetch,
   };
+}
+
+interface HistoryData {
+  monthPrices: MonthPrice[];
+  fx: FxPoint[];
+}
+
+// Keyed on the query results' identities, so each level of the pages reuses one computation.
+const historyCache = new WeakMap<InvestmentData, WeakMap<HistoryData, HistoryMonth[]>>();
+
+/** The portfolio at every past month-end, for the growth charts. Loads after the page. */
+export function useInvestmentHistory() {
+  const { user } = useAuth();
+  const base = useInvestmentData();
+  const extra = useQuery({
+    queryKey: [KEY, 'history', user?.id],
+    queryFn: async (): Promise<HistoryData> => {
+      const [prices, rates] = await Promise.all([
+        fetchAll<{ asset_id: string; month: string; price_date: string; price: number; currency: string }>(() =>
+          db
+            .from('asset_month_end_prices')
+            .select('asset_id, month, price_date, price, currency')
+            .order('asset_id', { ascending: true })
+            .order('month', { ascending: true }),
+        ),
+        fetchAll<FxRateRow>(() =>
+          db
+            .from('fx_rates')
+            .select('currency, rate_date, inr_per_unit')
+            .order('currency', { ascending: true })
+            .order('rate_date', { ascending: true }),
+        ),
+      ]);
+      return {
+        monthPrices: prices.map((p) => ({ assetId: p.asset_id, month: p.month, date: p.price_date, price: p.price, currency: p.currency })),
+        fx: rates.map((r) => ({ currency: r.currency, date: r.rate_date, inrPerUnit: r.inr_per_unit })),
+      };
+    },
+    enabled: !!user && !!base.data,
+  });
+
+  const history = useMemo((): HistoryMonth[] | null => {
+    const data = base.data;
+    const more = extra.data;
+    if (!data || !more) return null;
+    const cached = historyCache.get(data)?.get(more);
+    if (cached) return cached;
+    const today = format(new Date(), 'yyyy-MM-dd');
+    const [y, m] = today.split('-').map(Number);
+    const lastMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
+    const computed = portfolioHistory({
+      assets: data.assets.map((a) => ({ id: a.id, assetClass: a.asset_class, terms: a.terms })),
+      transactions: toLedgerTxns(data.transactions),
+      observations: data.observations
+        .filter((o) => o.source_kind !== 'sms')
+        .map((o) => ({ assetId: o.asset_id, accountRef: o.account_ref, asOf: o.as_of, units: o.units, value: o.value })),
+      monthPrices: more.monthPrices,
+      fx: more.fx,
+      lastMonth,
+    });
+    const inner = historyCache.get(data) ?? new WeakMap<HistoryData, HistoryMonth[]>();
+    inner.set(more, computed);
+    historyCache.set(data, inner);
+    return computed;
+  }, [base.data, extra.data]);
+
+  return { history, fx: extra.data?.fx ?? null, isLoading: base.isLoading || extra.isLoading, isError: extra.isError };
+}
+
+/** Daily benchmark closes, loaded only while a vs Benchmark chart is open. */
+/** Module-level so React Query keeps the combined result stable between renders. */
+function combineBenchmarkPrices(results: { data?: BenchmarkPrice[]; isLoading: boolean; error: Error | null }[]) {
+  const isLoading = results.some((r) => r.isLoading);
+  const error = results.find((r) => r.error)?.error ?? null;
+  return { data: isLoading || error ? undefined : results.flatMap((r) => r.data ?? []), isLoading, error };
+}
+
+/** Daily closes for the benchmarks in use, one cached query each, from `from` on. */
+export function useBenchmarkPrices(keys: BenchmarkKey[], from: string | null) {
+  const { user } = useAuth();
+  return useQueries({
+    queries: keys.map((key) => ({
+      queryKey: [KEY, 'benchmark', key, from],
+      queryFn: async (): Promise<BenchmarkPrice[]> => {
+        const rows = await fetchAll<{ price_date: string; price: number; currency: string }>(() =>
+          db
+            .from('benchmark_prices')
+            .select('price_date, price, currency')
+            .eq('benchmark', key)
+            .gte('price_date', from!)
+            .order('price_date', { ascending: true }),
+        );
+        return rows.map((r) => ({ benchmark: key, date: r.price_date, price: Number(r.price), currency: r.currency }));
+      },
+      enabled: !!user && !!from,
+      staleTime: 6 * 60 * 60 * 1000,
+    })),
+    combine: combineBenchmarkPrices,
+  });
+}
+
+export interface FundReturnRow {
+  amfi_code: string;
+  as_of: string;
+  scheme_name: string;
+  category: string;
+  peer_key: string;
+  peer_member: boolean;
+  direct_code: string | null;
+  nav_date: string;
+  cagr_1y: number | null;
+  cagr_3y: number | null;
+  cagr_5y: number | null;
+  pct_1y: number | null;
+  pct_3y: number | null;
+  pct_5y: number | null;
+}
+
+export interface FundPeerGroup {
+  peer_key: string;
+  as_of: string;
+  label: string;
+  passive: boolean;
+  period: '1Y' | '3Y' | '5Y';
+  peer_count: number;
+  median: number | null;
+  q1: number | null;
+  q3: number | null;
+}
+
+export interface FundPerformance {
+  /** The held plan's own row (its CAGRs). */
+  own: FundReturnRow;
+  /** The row ranked among peers: the held plan, or its direct growth plan. */
+  ranked: FundReturnRow | null;
+  groups: FundPeerGroup[];
+}
+
+const latestBy = <T extends { as_of: string }>(rows: T[], key: (r: T) => string) => {
+  const out = new Map<string, T>();
+  for (const r of rows) {
+    const seen = out.get(key(r));
+    if (!seen || r.as_of > seen.as_of) out.set(key(r), r);
+  }
+  return out;
+};
+
+/** Each held fund's returns against its category peers, keyed by AMFI code. */
+export function useFundPerformance() {
+  const { user } = useAuth();
+  const base = useInvestmentData();
+  const codes = useMemo(
+    () => [...new Set((base.data?.assets ?? []).filter((a) => a.asset_class === 'mutual_fund' && a.amfi_code).map((a) => a.amfi_code!))].sort(),
+    [base.data],
+  );
+  return useQuery({
+    queryKey: [KEY, 'fund-performance', user?.id, codes.join(',')],
+    queryFn: async (): Promise<Map<string, FundPerformance>> => {
+      const select = 'amfi_code, as_of, scheme_name, category, peer_key, peer_member, direct_code, nav_date, cagr_1y, cagr_3y, cagr_5y, pct_1y, pct_3y, pct_5y';
+      const { data: heldRows, error } = await db.from('fund_scheme_returns').select(select).in('amfi_code', codes);
+      if (error) throw error;
+      const own = latestBy((heldRows ?? []) as FundReturnRow[], (r) => r.amfi_code);
+      const siblings = [...new Set([...own.values()].filter((r) => !r.peer_member && r.direct_code).map((r) => r.direct_code!))];
+      let siblingRows = new Map<string, FundReturnRow>();
+      if (siblings.length > 0) {
+        const { data, error: sErr } = await db.from('fund_scheme_returns').select(select).in('amfi_code', siblings);
+        if (sErr) throw sErr;
+        siblingRows = latestBy((data ?? []) as FundReturnRow[], (r) => r.amfi_code);
+      }
+      const peerKeys = [...new Set([...own.values()].map((r) => r.peer_key))];
+      const { data: groupRows, error: gErr } = peerKeys.length
+        ? await db.from('fund_peer_groups').select('peer_key, as_of, label, passive, period, peer_count, median, q1, q3').in('peer_key', peerKeys)
+        : { data: [], error: null };
+      if (gErr) throw gErr;
+      const groups = (groupRows ?? []) as FundPeerGroup[];
+      const latestAsOf = latestBy(groups, (g) => g.peer_key);
+      const out = new Map<string, FundPerformance>();
+      for (const [code, row] of own) {
+        const ranked = row.peer_member ? row : row.direct_code ? (siblingRows.get(row.direct_code) ?? null) : null;
+        const asOf = latestAsOf.get(row.peer_key)?.as_of;
+        out.set(code, { own: row, ranked, groups: groups.filter((g) => g.peer_key === row.peer_key && g.as_of === asOf) });
+      }
+      return out;
+    },
+    enabled: !!user && codes.length > 0,
+    staleTime: 6 * 60 * 60 * 1000,
+  });
 }
 
 export interface ImportRefusal {

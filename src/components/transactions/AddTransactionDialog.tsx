@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from 'react';
 import { format } from 'date-fns';
-import { CalendarIcon, Plus, Clock, Wallet, Banknote } from 'lucide-react';
+import { Plus, Clock, Wallet, Banknote } from 'lucide-react';
 import { useCategories } from '@/hooks/useCategories';
 import { useTransactionGroups } from '@/hooks/useTransactionGroups';
 import { useBankAccounts, parseBankAccount } from '@/hooks/useBankAccounts';
@@ -20,9 +20,9 @@ import {
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { DatePicker } from '@/components/ui/date-picker';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
-import { Calendar } from '@/components/ui/calendar';
 import {
   Select,
   SelectContent,
@@ -30,11 +30,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select';
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from '@/components/ui/popover';
 import { ComboboxSelect } from '@/components/ui/ComboboxSelect';
 import { SearchableSelect } from '@/components/ui/SearchableSelect';
 import { CreateCategoryDialog } from './CreateCategoryDialog';
@@ -85,7 +80,6 @@ export function AddTransactionDialog({ open, onOpenChange, smsContext }: AddTran
   const [isIncome, setIsIncome] = useState(true);
   const [notes, setNotes] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [merchantSearch, setMerchantSearch] = useState('');
   const [showMerchantSuggestions, setShowMerchantSuggestions] = useState(false);
   
@@ -217,7 +211,6 @@ export function AddTransactionDialog({ open, onOpenChange, smsContext }: AddTran
       const [hours, minutes] = timeValue.split(':').map(Number);
       date.setHours(hours, minutes);
       setTransactedAt(date);
-      setDatePickerOpen(false);
     }
   };
 
@@ -439,29 +432,11 @@ export function AddTransactionDialog({ open, onOpenChange, smsContext }: AddTran
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-2">
                 <Label className="text-sm text-muted-foreground">Date</Label>
-                <Popover open={datePickerOpen} onOpenChange={setDatePickerOpen}>
-                  <PopoverTrigger asChild>
-                    <Button
-                      variant="outline"
-                      className={cn(
-                        "w-full justify-start text-left font-normal bg-muted/30 border-border/50 rounded-xl",
-                        !transactedAt && "text-muted-foreground"
-                      )}
-                    >
-                      <CalendarIcon className="mr-2 h-4 w-4" />
-                      {format(transactedAt, "MMM d, yyyy")}
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0 glass-card border-border/50" align="start">
-                    <Calendar
-                      mode="single"
-                      selected={transactedAt}
-                      onSelect={handleDateSelect}
-                      initialFocus
-                      className="p-3 pointer-events-auto"
-                    />
-                  </PopoverContent>
-                </Popover>
+                <DatePicker
+                  value={transactedAt}
+                  onChange={handleDateSelect}
+                  className="bg-muted/30 border-border/50 rounded-xl"
+                />
               </div>
               <div className="space-y-2">
                 <Label className="text-sm text-muted-foreground">Time</Label>

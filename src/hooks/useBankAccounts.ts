@@ -26,6 +26,8 @@ export interface BankAccountInfo {
   savedAccountId: string | null;
   /** Newest balance an SMS stated: a bank account's balance or a card's available limit. */
   available?: { value: number; at: string } | null;
+  /** Marked as a credit card: its spend this month counts as a liability in net worth. */
+  isCard?: boolean;
 }
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -55,6 +57,22 @@ async function fetchStatedBalances(userId: string): Promise<SmsBalanceRow[]> {
       .order('transacted_at', { ascending: false })
       .limit(1000);
     return error ? [] : ((data ?? []) as SmsBalanceRow[]);
+  } catch {
+    return [];
+  }
+}
+
+/** Accounts marked as credit cards. Empty rather than failing, so the page still loads without the table. */
+async function fetchCardMarks(userId: string): Promise<{ bank_name: string; account_last4: string }[]> {
+  try {
+    // bank_account_kinds is newer than the generated Supabase types.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { data, error } = await (supabase as any)
+      .from('bank_account_kinds')
+      .select('bank_name, account_last4')
+      .eq('user_id', userId)
+      .eq('kind', 'credit_card');
+    return error ? [] : (data ?? []);
   } catch {
     return [];
   }
@@ -302,7 +320,7 @@ export function useBankAccounts() {
     queryFn: async () => {
       if (!user) return [];
 
-      const [bankRows, aliasResult, nicknameResult, savedResult, balanceRows] = await Promise.all([
+      const [bankRows, aliasResult, nicknameResult, savedResult, balanceRows, cardMarks] = await Promise.all([
         fetchBankSummaryRows(user.id),
         supabase
           .from('bank_account_aliases')
@@ -317,6 +335,7 @@ export function useBankAccounts() {
           .select('*')
           .eq('user_id', user.id),
         fetchStatedBalances(user.id),
+        fetchCardMarks(user.id),
       ]);
 
       if (aliasResult.error) throw aliasResult.error;
@@ -420,6 +439,13 @@ export function useBankAccounts() {
         return makeKey(resolved.bankName, resolved.accountLast4);
       });
 
+      const cardKeys = new Set(
+        cardMarks.map((m) => {
+          const resolved = resolve(m.bank_name, m.account_last4);
+          return makeKey(resolved.bankName, resolved.accountLast4);
+        }),
+      );
+
       const accounts: BankAccountInfo[] = [];
       groupMap.forEach(({ bankName, accountLast4, count, rawAccounts, savedAccountId }) => {
         const technicalDisplay = makeDisplay(bankName, accountLast4);
@@ -443,12 +469,38 @@ export function useBankAccounts() {
           }),
           savedAccountId,
           available: availableByGroup.get(key) ?? null,
+          isCard: cardKeys.has(key),
         });
       });
 
       return accounts;
     },
     enabled: !!user,
+  });
+}
+
+/** Marks an account as a credit card, or back to a bank account. */
+export function useSetAccountKind() {
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+
+  return useMutation({
+    mutationFn: async ({ bankName, accountLast4, isCard }: { bankName: string; accountLast4: string; isCard: boolean }) => {
+      if (!user) throw new Error('Not authenticated');
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const table = (supabase as any).from('bank_account_kinds');
+      const { error } = isCard
+        ? await table.upsert(
+            { user_id: user.id, bank_name: bankName, account_last4: accountLast4, kind: 'credit_card' },
+            { onConflict: 'user_id,bank_name,account_last4' },
+          )
+        : await table.delete().eq('user_id', user.id).eq('bank_name', bankName).eq('account_last4', accountLast4);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['bank-accounts'] });
+      queryClient.invalidateQueries({ queryKey: ['card-dues'] });
+    },
   });
 }
 

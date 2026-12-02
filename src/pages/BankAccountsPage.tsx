@@ -1,7 +1,7 @@
 import { useState, useMemo, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { ArrowLeft, Building2, Trash2, Merge, Loader2, AlertTriangle, Unlink, Pencil, Plus } from 'lucide-react';
+import { ArrowLeft, Building2, Trash2, Merge, Loader2, AlertTriangle, Unlink, Pencil, Plus, CreditCard } from 'lucide-react';
 import {
   useBankAccounts,
   useRemoveBankAccount,
@@ -12,6 +12,7 @@ import {
   useDeleteBankAccountNickname,
   useCreateSavedBankAccount,
   useDeleteSavedBankAccount,
+  useSetAccountKind,
   BankAccountInfo,
 } from '@/hooks/useBankAccounts';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -90,6 +91,15 @@ export default function BankAccountsPage() {
   const deleteNickname = useDeleteBankAccountNickname();
   const createSavedBankAccount = useCreateSavedBankAccount();
   const deleteSavedBankAccount = useDeleteSavedBankAccount();
+  const setAccountKind = useSetAccountKind();
+  const toggleCard = (account: BankAccountInfo) =>
+    setAccountKind.mutate(
+      { bankName: account.bankName, accountLast4: account.accountLast4, isCard: !account.isCard },
+      {
+        onError: (err) =>
+          toast({ title: 'Could not update the account', description: (err as Error).message, variant: 'destructive' }),
+      },
+    );
 
   // Remove dialog
   const [removeDialog, setRemoveDialog] = useState<{
@@ -358,6 +368,9 @@ export default function BankAccountsPage() {
                         {account.technicalDisplay}
                       </span>
                     )}
+                    {account.isCard && (
+                      <span className="text-2xs font-mono uppercase tracking-wider text-muted-foreground shrink-0">card</span>
+                    )}
                   </button>
 
                   <span className="flex items-baseline gap-2.5 shrink-0">
@@ -365,7 +378,17 @@ export default function BankAccountsPage() {
                       {counted} txn{counted !== 1 ? 's' : ''}
                     </span>
                     <span className="amount text-sm">{formatINRCompact(spent)}</span>
-                    <span className="flex items-center justify-end gap-0.5 w-[4.75rem]">
+                    <span className="flex items-center justify-end gap-0.5 w-[6.25rem]">
+                      <button
+                        onClick={() => toggleCard(account)}
+                        disabled={setAccountKind.isPending}
+                        className={`p-1 rounded transition-colors hover:bg-primary/10 ${account.isCard ? 'text-primary' : 'text-muted-foreground hover:text-primary'}`}
+                        title={account.isCard ? 'Credit card: its spend this month counts against net worth. Click to unmark.' : 'Mark as a credit card'}
+                        aria-pressed={!!account.isCard}
+                        aria-label={account.isCard ? `Unmark ${account.display} as a credit card` : `Mark ${account.display} as a credit card`}
+                      >
+                        <CreditCard className="w-3.5 h-3.5" />
+                      </button>
                       <button
                         onClick={() => openNicknameDialog(account)}
                         className="p-1 rounded text-muted-foreground hover:text-primary hover:bg-primary/10 transition-colors"
@@ -405,7 +428,7 @@ export default function BankAccountsPage() {
 
                 {account.available && (
                   <p className="mt-0.5 text-2xs text-muted-foreground" title="From the bank's SMS: an account's balance, or a card's available limit">
-                    available <span className="amount text-foreground">{formatINR(account.available.value, true)}</span>
+                    {account.isCard ? 'available limit' : 'available'} <span className="amount text-foreground">{formatINR(account.available.value, true)}</span>
                     <span className="amount"> · {istStamp(account.available.at)}</span>
                   </p>
                 )}

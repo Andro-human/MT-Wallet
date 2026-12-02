@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { DateField } from '@/components/ui/date-picker';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -221,13 +222,12 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
               <Label htmlFor="fd-start" className={labelClass}>
                 Start date
               </Label>
-              <Input
+              <DateField
                 id="fd-start"
-                type="date"
                 value={startDate}
-                onChange={(e) => {
-                  setStartDate(e.target.value);
-                  applyTenure(e.target.value, tenureMonths, tenureDays);
+                onChange={(v) => {
+                  setStartDate(v);
+                  applyTenure(v, tenureMonths, tenureDays);
                 }}
               />
             </div>
@@ -235,12 +235,11 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
               <Label htmlFor="fd-maturity" className={labelClass}>
                 Maturity date
               </Label>
-              <Input
+              <DateField
                 id="fd-maturity"
-                type="date"
                 value={maturityDate}
-                onChange={(e) => {
-                  setMaturityDate(e.target.value);
+                onChange={(v) => {
+                  setMaturityDate(v);
                   setTenureMonths('');
                   setTenureDays('');
                 }}
@@ -473,13 +472,12 @@ export function FdCloseDialog({ open, onOpenChange, holding, mode, onRenew }: Fd
             <Label htmlFor="fd-close-date" className={labelClass}>
               {mode === 'renew' ? 'Renewed on' : 'Closed on'}
             </Label>
-            <Input
+            <DateField
               id="fd-close-date"
-              type="date"
               value={date}
-              onChange={(e) => {
-                setDate(e.target.value);
-                if (DATE.test(e.target.value)) setAmount(expectedOn(e.target.value).toFixed(2));
+              onChange={(v) => {
+                setDate(v);
+                if (DATE.test(v)) setAmount(expectedOn(v).toFixed(2));
               }}
             />
           </div>
