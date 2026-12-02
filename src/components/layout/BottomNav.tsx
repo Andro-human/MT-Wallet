@@ -33,6 +33,7 @@ export function BottomNav() {
               <NavLink
                 key={item.to}
                 to={item.to}
+                aria-label={item.label}
                 className="relative flex flex-col items-center justify-center w-12 sm:w-14 h-full group"
               >
                 <div className="relative z-10">
@@ -51,7 +52,7 @@ export function BottomNav() {
                     transition={{ type: 'spring', stiffness: 400, damping: 32 }}
                   />
                 )}
-                <span className={cn(
+                <span aria-hidden className={cn(
                   "text-[9px] uppercase tracking-widest mt-1.5 font-mono whitespace-nowrap",
                   isActive ? "text-foreground" : "text-muted-foreground"
                 )}>

@@ -112,7 +112,7 @@ function Pick({ row, usStocks }: { row: BrokerMailRow; usStocks: Props['usStocks
   return (
     <div className="mt-1.5 flex items-center gap-2">
       <Select value={choice} onValueChange={setChoice} disabled={pick.isPending}>
-        <SelectTrigger className="h-8 w-48 text-xs">
+        <SelectTrigger aria-label="Stock this order is for" className="h-8 w-48 text-xs">
           <SelectValue placeholder="Choose the stock" />
         </SelectTrigger>
         <SelectContent>

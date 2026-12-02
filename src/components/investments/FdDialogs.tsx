@@ -276,9 +276,9 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
 
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1.5">
-              <Label className={labelClass}>Interest</Label>
+              <Label htmlFor="fd-interest" className={labelClass}>Interest</Label>
               <Select value={interest} onValueChange={(v) => setInterest(v as FdInterest)}>
-                <SelectTrigger>
+                <SelectTrigger id="fd-interest">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -290,9 +290,9 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
             </div>
             {interest !== 'simple' && (
               <div className="space-y-1.5">
-                <Label className={labelClass}>{interest === 'payout' ? 'Paid' : 'Compounded'}</Label>
+                <Label htmlFor="fd-frequency" className={labelClass}>{interest === 'payout' ? 'Paid' : 'Compounded'}</Label>
                 <Select value={frequency} onValueChange={(v) => setFrequency(v as FdFrequency)}>
-                  <SelectTrigger>
+                  <SelectTrigger id="fd-frequency">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -308,9 +308,9 @@ export function FdDialog({ open, onOpenChange, draft, mode, before = [] }: FdDia
           </div>
 
           <div className="space-y-1.5">
-            <Label className={labelClass}>On maturity</Label>
+            <Label htmlFor="fd-on-maturity" className={labelClass}>On maturity</Label>
             <Select value={onMaturity} onValueChange={(v) => setOnMaturity(v as FdOnMaturity)}>
-              <SelectTrigger>
+              <SelectTrigger id="fd-on-maturity">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
