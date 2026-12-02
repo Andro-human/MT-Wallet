@@ -154,6 +154,19 @@ describe('CDSL estimates', () => {
     ]);
   });
 
+  it('dates a sale delivered to the broker at the NAV before the delivery', () => {
+    const out = cdslEstimates({
+      statements: [statement('nov', '2026-11-01', '2026-11-30')],
+      holdings: [holding('nov', 60)],
+      movements: [move('nov', '2026-11-10', -40, 60, { kind: 'early_payin', nav: 25, navDate: '2026-11-09' })],
+      funds: [fund([buy('2026-01-10', 100, 1000)])],
+      latestCasEnd: '2026-10-15',
+    });
+    expect(out.rows.map((r) => [r.type, r.date, r.amount, r.estimated?.creditDate])).toEqual([
+      ['sell', '2026-11-09', '-1000.00', '2026-11-10'],
+    ]);
+  });
+
   it('waits for the CAS when a row is not a trade, has no NAV, or sells across folios', () => {
     const b = base();
     const other = cdslEstimates({

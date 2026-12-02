@@ -20,7 +20,9 @@ export interface CdslHoldingRecord {
   units: number | string;
 }
 
-export type MovementKind = 'settlement_credit' | 'redemption' | 'other';
+export type MovementKind = 'settlement_credit' | 'redemption' | 'early_payin' | 'other';
+
+const COSTED: ReadonlySet<MovementKind | null> = new Set(['settlement_credit', 'redemption', 'early_payin']);
 
 export interface CdslMovementRecord {
   importId: string;
@@ -196,11 +198,11 @@ function estimateFund(
     kind: 'awaiting',
     awaiting: { reason, casUnits: Number(L) / 1e8, casAsOf: T, cdslUnits: Number(C) / 1e8, cdslAsOf: M },
   });
-  if (pending.some((r) => r.kind !== 'settlement_credit' && r.kind !== 'redemption')) return awaiting('other_movement');
+  if (pending.some((r) => !COSTED.has(r.kind))) return awaiting('other_movement');
   if (pending.some((r) => r.nav === null || r.navDate === null)) return awaiting('no_nav');
 
   const folios = [...new Set(fund.ledger.map((t) => t.accountRef))];
-  const hasDebit = pending.some((r) => r.kind === 'redemption');
+  const hasDebit = pending.some((r) => r.kind !== 'settlement_credit');
   if (folios.length > 1 && hasDebit) return awaiting('several_folios');
   const account = folios.length === 1 ? folios[0] : CDSL_ACCOUNT;
 
@@ -214,7 +216,7 @@ function estimateFund(
         id: `est:${r.importId}:${r.accountRef}:${r.rowOrdinal}`,
         assetId: fund.assetId,
         accountRef: account,
-        date: buy ? r.navDate! : r.date,
+        date: buy || r.kind === 'early_payin' ? r.navDate! : r.date,
         type: buy ? 'buy' : 'sell',
         units: decimal(units, UNITS),
         price: r.nav,
