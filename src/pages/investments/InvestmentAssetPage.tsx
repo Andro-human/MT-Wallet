@@ -28,7 +28,7 @@ export default function InvestmentAssetPage() {
   const prefs = useChartPrefs();
   const perf = useFundPerformance();
   const cdsl = useCdslCheck();
-  const charted = !!h && h.kind !== 'cash' && !h.valueOnly && !h.incompleteHistory;
+  const charted = !!h && h.kind !== 'cash' && !h.valueOnly && !h.incompleteHistory && !h.awaitingCas;
   const growth = useMemo(
     () =>
       history && view && charted
@@ -72,7 +72,7 @@ export default function InvestmentAssetPage() {
       }}
     />
   );
-  const counted = !h.incompleteHistory && !h.valueOnly;
+  const counted = !h.incompleteHistory && !h.valueOnly && !h.awaitingCas;
 
   return (
     <>
