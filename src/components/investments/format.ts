@@ -61,8 +61,14 @@ const SHARE_LABEL: Record<string, string> = {
   pension: 'pension (EPS)',
 };
 
+const shortDay = (d: string) => format(new Date(`${d}T12:00:00`), 'd MMM');
+
 export const typeLabel = (t: AssetTransactionRow) => {
   const base = (t.txn_type === 'tax' && t.raw_type && TAX_LABEL[t.raw_type]) || TYPE_LABEL[t.txn_type] || t.txn_type;
+  if (t.estimated) {
+    const credited = t.estimated.creditDate !== t.estimated.navDate ? ` · credited ${shortDay(t.estimated.creditDate)}` : '';
+    return `est. ${base}${credited} · NAV of ${shortDay(t.estimated.navDate)}`;
+  }
   const share = t.source_kind === 'epf_passbook' && t.raw_type ? SHARE_LABEL[t.raw_type] : undefined;
   return share ? `${base} · ${share}` : base;
 };

@@ -15,6 +15,7 @@ import { withinPeriod } from '@/lib/chartPeriod';
 import { useChartPrefs } from '@/hooks/useChartPrefs';
 import { useBenchmarkComparison } from '@/hooks/useBenchmarkComparison';
 import { BenchmarkPicker, BenchmarkSummary } from '@/components/investments/BenchmarkSummary';
+import { CdslTotalsNote } from '@/components/investments/CdslNotice';
 import { CLASS_SLUG, useInvestmentHistory, useInvestments, type AssetClassKey, type AssetClassView, type FundHolding } from '@/hooks/useInvestments';
 import { topMovers, xirrSpanDays } from '@/lib/investmentMath';
 import { useCardDues, useCardDuesHistory } from '@/hooks/useCardDues';
@@ -277,6 +278,7 @@ export default function NetWorthPage() {
                   {totals.excludedCount === 1 ? 'It still counts' : 'They still count'} toward current value.
                 </p>
               )}
+              <CdslTotalsNote totals={totals} className="space-y-1" />
               {totals.unpricedCount > 0 && (
                 <p>
                   {plural(totals.unpricedCount, 'holding')} without a price yet, so current value and returns are

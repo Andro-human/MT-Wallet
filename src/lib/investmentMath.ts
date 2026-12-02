@@ -66,6 +66,19 @@ export interface LedgerTxn {
   currency?: string | null;
   /** `amount` in rupees at the rate fixed at import. Falls back to `amount` when absent. */
   amountInr?: number | string | null;
+  /** Derived from a CDSL statement, never stored; a later CAS replaces it. */
+  estimated?: { creditDate: string; navDate: string };
+}
+
+export type AwaitingReason = 'no_nav' | 'other_movement' | 'several_folios';
+
+/** CDSL tracks the fund, but its moves since the CAS cannot be costed. */
+export interface AwaitingCas {
+  reason: AwaitingReason;
+  casUnits: number;
+  casAsOf: string;
+  cdslUnits: number;
+  cdslAsOf: string;
 }
 
 export interface LatestPrice {
@@ -182,6 +195,10 @@ export interface Holding {
   flows: CashFlow[];
   /** Null for deposits, EPF and cash, and when no recent previous price exists. */
   dayChange: DayChange | null;
+  /** Rows estimated from CDSL inside these figures; amount is rupees put in by estimated purchases. */
+  estimated: { count: number; amount: number } | null;
+  /** Units and value from CDSL, left out of invested, returns and XIRR until the next CAS. */
+  awaitingCas: AwaitingCas | null;
 }
 
 export interface PortfolioTotals {
@@ -199,6 +216,11 @@ export interface PortfolioTotals {
   xirr: number | null;
   /** Holdings left out of invested, gains and XIRR for incomplete history. */
   excludedCount: number;
+  /** Funds valued from CDSL units and left out of invested, gains and XIRR until the next CAS. */
+  awaitingCasCount: number;
+  /** Rupees put in by purchases estimated from CDSL, and how many estimated rows the totals include. */
+  estimatedAmount: number;
+  estimatedCount: number;
   /** Holdings with units but no price: absent from value and unrealised gain. */
   unpricedCount: number;
   /** Summed over holdings that have one. */
@@ -662,9 +684,41 @@ export function computeHolding(
     priceDate: price?.date ?? null,
     observedUnits: observed?.units ?? null,
     observedAsOf: observed?.asOf ?? null,
-    unitsMismatch: observed !== null && !agreesWithObservation(txns, observed, unitTolerance),
+    // An estimated credit can be dated on the statement day itself (NAV of the allotment day).
+    unitsMismatch:
+      observed !== null && !agreesWithObservation(txns.filter((t) => !t.estimated), observed, unitTolerance),
     flows,
     dayChange: day ? dayChange(txns, inr.flows, price, day.previousPrice, day.asOf) : null,
+    estimated: estimatedSummary(txns),
+    awaitingCas: null,
+  };
+}
+
+function estimatedSummary(txns: LedgerTxn[]): Holding['estimated'] {
+  const rows = txns.filter((t) => t.estimated);
+  if (rows.length === 0) return null;
+  const paise = rows.reduce((sum, t) => (toPaise(t.amount) > 0n ? sum + toPaise(t.amount) : sum), 0n);
+  return { count: rows.length, amount: rupees(paise) };
+}
+
+/** A fund valued at CDSL's units while its moves since the CAS wait to be costed. */
+function withCdslUnits(h: Holding, awaiting: AwaitingCas, price: LatestPrice | null): Holding {
+  const unitsScaled = toUnits(awaiting.cdslUnits);
+  const valuePaise = price === null ? null : rupeeValue(unitsScaled, price);
+  return {
+    ...h,
+    held: unitsScaled > UNIT_TOLERANCE_SCALED,
+    units: unitsNumber(unitsScaled),
+    value: valuePaise === null ? null : rupees(valuePaise),
+    invested: null,
+    unrealisedGain: null,
+    realisedGain: null,
+    xirr: null,
+    flows: [],
+    dayChange: null,
+    unitsMismatch: false,
+    estimated: null,
+    awaitingCas: awaiting,
   };
 }
 
@@ -698,6 +752,8 @@ function blankHolding(assetId: string, kind: ValuationKind): Holding {
     unitsMismatch: false,
     flows: [],
     dayChange: null,
+    estimated: null,
+    awaitingCas: null,
   };
 }
 
@@ -929,6 +985,8 @@ export function computePortfolio(input: {
   assets?: AssetInfo[];
   /** yyyy-MM-dd that deposits are accrued to. Today when absent. */
   asOf?: string;
+  /** Funds to value at CDSL's units, left out of returns; each gets a holding even with no ledger rows. */
+  awaitingCas?: Map<string, AwaitingCas>;
 }): Portfolio {
   const asOf = input.asOf ?? new Date().toISOString().slice(0, 10);
   const txnsByAsset = new Map<string, LedgerTxn[]>();
@@ -950,6 +1008,7 @@ export function computePortfolio(input: {
   // Unit-priced assets need ledger rows; the other kinds can be valued from
   // terms or balance entries alone.
   const assetIds = new Set(txnsByAsset.keys());
+  for (const assetId of input.awaitingCas?.keys() ?? []) assetIds.add(assetId);
   for (const a of input.assets ?? []) {
     if (valuationKind(a.assetClass) !== 'units') assetIds.add(a.id);
   }
@@ -966,8 +1025,8 @@ export function computePortfolio(input: {
           return computeLedgerHolding(assetId, txns, observations);
         case 'cash':
           return computeCashHolding(assetId, observations);
-        default:
-          return computeHolding(
+        default: {
+          const h = computeHolding(
             assetId,
             txns,
             priceByAsset.get(assetId) ?? null,
@@ -975,6 +1034,9 @@ export function computePortfolio(input: {
             unitToleranceFor(info?.assetClass),
             { previousPrice: previousByAsset.get(assetId) ?? null, asOf },
           );
+          const awaiting = input.awaitingCas?.get(assetId);
+          return awaiting ? withCdslUnits(h, awaiting, priceByAsset.get(assetId) ?? null) : h;
+        }
       }
     })
     .sort((a, b) => (b.value ?? 0) - (a.value ?? 0) || b.units - a.units);
@@ -992,6 +1054,9 @@ export function totalsOf(holdings: Holding[]): PortfolioTotals {
   let excludedCount = 0;
   let unpricedCount = 0;
   let valueOnlyCount = 0;
+  let awaitingCasCount = 0;
+  let estimatedPaise = 0n;
+  let estimatedCount = 0;
   let xirrComputable = true;
   const flows: CashFlow[] = [];
   let dayAmount = 0n;
@@ -1018,6 +1083,14 @@ export function totalsOf(holdings: Holding[]): PortfolioTotals {
       excludedCount += 1;
       continue;
     }
+    if (h.awaitingCas) {
+      awaitingCasCount += 1;
+      continue;
+    }
+    if (h.estimated) {
+      estimatedPaise += toPaise(h.estimated.amount);
+      estimatedCount += h.estimated.count;
+    }
     invested += toPaise(h.invested);
     realised += toPaise(h.realisedGain);
     if (h.unrealisedGain !== null) unrealised += toPaise(h.unrealisedGain);
@@ -1038,6 +1111,9 @@ export function totalsOf(holdings: Holding[]): PortfolioTotals {
     realisedGain: rupees(realised),
     xirr: xirrComputable ? xirr(flows) : null,
     excludedCount,
+    awaitingCasCount,
+    estimatedAmount: rupees(estimatedPaise),
+    estimatedCount,
     unpricedCount,
     dayChange: daySince === null ? null : { amount: rupees(dayAmount), base: rupees(dayBase), since: daySince },
   };

@@ -8,6 +8,7 @@ import { formatINR } from '@/lib/formatCurrency';
 import { PALETTE } from '@/lib/categoryColors';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
+import { AwaitingCasNote } from './CdslNotice';
 import {
   day,
   dollars,
@@ -273,6 +274,7 @@ export function HoldingFacts({ holding: h, showDay = true }: { holding: FundHold
           latest passbook again to replace them.
         </p>
       )}
+      {h.awaitingCas && <AwaitingCasNote awaiting={h.awaitingCas} />}
       {h.incompleteHistory && (
         <p className="mt-1.5 text-2xs text-muted-foreground">
           History is incomplete: units were sold that no imported purchase accounts for. Value only; left out of
