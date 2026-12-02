@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { DateField } from '@/components/ui/date-picker';
 import { Label } from '@/components/ui/label';
 import { Button } from '@/components/ui/button';
 import { ComboboxSelect } from '@/components/ui/ComboboxSelect';
@@ -172,7 +173,7 @@ export function BalanceDialog({ open, onOpenChange, kind, target, bankAssets }: 
                 <Label htmlFor="balance-date" className={labelClass}>
                   As of
                 </Label>
-                <Input id="balance-date" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} />
+                <DateField id="balance-date" value={asOf} onChange={setAsOf} />
               </div>
             </div>
             {save.error && <p className="text-sm border-l-2 border-warning pl-3">{save.error.message}</p>}

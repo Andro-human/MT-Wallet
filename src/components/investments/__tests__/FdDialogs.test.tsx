@@ -42,7 +42,7 @@ describe('FdDialog', () => {
     render(<FdDialog open onOpenChange={() => {}} draft={draft} mode="edit" />);
     fireEvent.change(screen.getByLabelText('Tenure months'), { target: { value: '12' } });
     fireEvent.change(screen.getByLabelText('Tenure days'), { target: { value: '35' } });
-    expect((screen.getByLabelText('Maturity date') as HTMLInputElement).value).toBe('2026-02-05');
+    expect(screen.getByLabelText('Maturity date')).toHaveTextContent('5 Feb 2026');
     expect(screen.getByText('₹1,07,905.36')).toBeTruthy();
   });
 
