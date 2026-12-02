@@ -48,7 +48,7 @@ export default function InvestmentAssetPage() {
       </div>
     );
   }
-  if (isError) {
+  if (isError && !view) {
     return (
       <>
         <BackLink to={c ? `/net-worth/${c.slug}` : '/net-worth'} label={c ? c.label : 'Net worth'} />
@@ -71,7 +71,7 @@ export default function InvestmentAssetPage() {
     <GrowthChart
       points={withinPeriod(growth, prefs.period, today)}
       loading={historyLoading}
-      error={historyError ? 'History could not be loaded. Try again shortly.' : null}
+      error={historyError && !history ? 'History could not be loaded. Try again shortly.' : null}
       controls={{
         period: prefs.period,
         onPeriod: prefs.setPeriod,

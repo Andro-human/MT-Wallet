@@ -145,6 +145,11 @@ export function leftOutToday(holdings: Holding[]): Set<string> {
   return new Set(holdings.filter((h) => !counts(h)).map((h) => h.assetId));
 }
 
+/** Held with no price yet: drawn at invested, as a month-end without a price is. */
+export function unpricedOf(holdings: Holding[]): Set<string> {
+  return new Set(holdings.filter((h) => h.kind === 'units' && h.held && h.value === null && h.invested !== null).map((h) => h.assetId));
+}
+
 /** Current value and invested value of the selected holdings. Bank cash, value-only
  *  balances and incomplete histories are left out of both, so the gap is the returns. */
 export function pointOf(
@@ -177,14 +182,14 @@ export function seriesOf(
   const out = today ? leftOutToday(today.holdings) : new Set<string>();
   const chosen = (h: Holding) => select(h) && !out.has(h.assetId);
   const points = history.map((m) => pointOf(m.date, m.holdings, chosen, m.estimated));
-  if (today) points.push(pointOf(today.date, today.holdings, chosen));
+  if (today) points.push(pointOf(today.date, today.holdings, chosen, unpricedOf(today.holdings)));
   const first = points.findIndex((p) => p.value !== 0 || p.invested !== 0);
   return first < 0 ? [] : points.slice(first);
 }
 
 /** Holdings that would be drawn but are left out for incomplete history or a value-only balance. */
 export function leftOutCount(holdings: Holding[], select: (h: Holding) => boolean): number {
-  return holdings.filter((h) => select(h) && h.held && !h.isCash && (h.valueOnly || h.incompleteHistory || !!h.awaitingCas)).length;
+  return holdings.filter((h) => select(h) && !h.isCash && (h.valueOnly || h.incompleteHistory || !!h.awaitingCas)).length;
 }
 
 /** What a net worth point is made of. */
@@ -253,7 +258,7 @@ export function netWorthSeries(
   };
   const leftOut = leftOutToday(today.holdings);
   for (const m of history) push(m.date, worthOf(m.holdings, m.estimated, leftOut), duesByMonth.get(m.month) ?? 0);
-  push(today.date, worthOf(today.holdings, new Set(), leftOut), today.dues);
+  push(today.date, worthOf(today.holdings, unpricedOf(today.holdings), leftOut), today.dues);
   const first = points.findIndex((p) => p.value !== 0);
   return { points: first < 0 ? [] : points.slice(first), bankFrom };
 }

@@ -169,7 +169,7 @@ export default function NetWorthPage() {
   const chartPoints = benchView
     ? (bench.comparison?.points ?? [])
     : withinPeriod(worthView ? (worth?.points ?? []) : growth, prefs.period, today);
-  const chartError = historyError
+  const chartError = historyError && !history
     ? 'History could not be loaded. Try again shortly.'
     : worthView && !benchView && (duesHistory.isError || dues.isError)
       ? 'Card dues could not be loaded, so net worth over time is not drawn. Try again shortly.'
@@ -211,7 +211,7 @@ export default function NetWorthPage() {
           }))}
       />
 
-      {isError ? (
+      {isError && !view ? (
         <LoadError onRetry={() => refetch()} />
       ) : isEmpty ? (
         <div className="text-center py-16">

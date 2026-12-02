@@ -99,7 +99,7 @@ export default function InvestmentClassPage() {
       </div>
     );
   }
-  if (isError) {
+  if (isError && !view) {
     return (
       <>
         <BackLink to="/net-worth" label="Net worth" />
@@ -180,7 +180,7 @@ export default function InvestmentClassPage() {
         <GrowthChart
           points={benchView ? (bench.comparison?.points ?? []) : withinPeriod(growth, prefs.period, today)}
           loading={benchView ? bench.isLoading || (!bench.comparison && !bench.error) : historyLoading}
-          error={historyError ? 'History could not be loaded. Try again shortly.' : null}
+          error={historyError && !history ? 'History could not be loaded. Try again shortly.' : null}
           controls={{
             period: prefs.period,
             onPeriod: prefs.setPeriod,

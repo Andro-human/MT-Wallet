@@ -11,7 +11,7 @@ import {
 } from '@/lib/benchmarkMath';
 import { withinPeriod, type BenchmarkChoice, type ChartPeriod } from '@/lib/chartPeriod';
 import { benchmarkFor } from '@/lib/fundVerdict';
-import { counts, leftOutToday, pointOf } from '@/lib/investmentHistory';
+import { counts, leftOutToday, pointOf, unpricedOf } from '@/lib/investmentHistory';
 import type { Holding } from '@/lib/investmentMath';
 import { useBenchmarkPrices, useFundPerformance, useInvestmentHistory, useInvestments, type FundHolding } from './useInvestments';
 
@@ -133,7 +133,7 @@ export function useBenchmarkComparison(
         holdings: m.holdings,
         estimated: m.estimated,
       })),
-      { date: today, holdings: view.holdings as Holding[] },
+      { date: today, holdings: view.holdings as Holding[], estimated: unpricedOf(view.holdings) },
     ];
     const start = all.findIndex((s) => pointOf(s.date, s.holdings, scoped, s.estimated).value !== 0);
     if (start < 0) return null;

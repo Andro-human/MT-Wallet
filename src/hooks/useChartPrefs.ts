@@ -40,15 +40,18 @@ export function useChartPrefs() {
     view,
     setPeriod: (p: ChartPeriod) => {
       setTouched(true);
+      save.reset();
       setPeriod(p);
     },
     setView: (v: ChartView) => {
       setTouched(true);
+      save.reset();
       setView(v);
     },
     benchmark,
     setBenchmark: (b: BenchmarkChoice) => {
       setTouched(true);
+      save.reset();
       setBenchmark(b);
     },
     isDefault: (withView: boolean) =>

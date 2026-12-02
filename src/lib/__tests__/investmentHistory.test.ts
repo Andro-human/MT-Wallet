@@ -161,6 +161,23 @@ describe('portfolio history', () => {
   });
 });
 
+describe('unpriced today', () => {
+  it('draws a holding with no price today at invested, as its month-ends were', () => {
+    const assets = [
+      { id: 'a', assetClass: 'mutual_fund' },
+      { id: 'b', assetClass: 'mutual_fund' },
+    ];
+    const transactions = [txn('a', '2026-01-10', 'buy', 10, 1000), txn('b', '2026-01-10', 'buy', 10, 1000)];
+    const history = portfolioHistory({ assets, transactions, observations: [], monthPrices: [mp('a', '2026-01', 100)], fx: [], lastMonth: '2026-01' });
+    const today = computePortfolio({ assets, transactions, prices: [{ assetId: 'a', date: '2026-02-02', price: 100 }], asOf: '2026-02-02' });
+    expect(seriesOf(history, all, { date: '2026-02-02', holdings: today.holdings }).map((p) => [p.value, p.invested, p.estimated])).toEqual([
+      [2000, 2000, true],
+      [2000, 2000, true],
+    ]);
+    expect(netWorthSeries(history, { date: '2026-02-02', holdings: today.holdings, dues: 0 }, new Map()).points.map((p) => p.value)).toEqual([2000, 2000]);
+  });
+});
+
 describe('net worth history', () => {
   it('adds bank cash once entered, takes off each month’s card dues, and ends on today', () => {
     const assets = [
