@@ -1,6 +1,8 @@
 -- Two same-day trades of one stock and size share a match key. A later,
--- overlapping export of the same source skipped the second as a copy of the
--- first; within one source the source key alone now decides.
+-- overlapping INDmoney trades report skipped the second as a copy of the
+-- first. Between trades reports the source key alone now decides (the backend
+-- gives a re-reported trade its stored key); emailed rows, dividends among
+-- them, still skip a resent copy by match key.
 
 create or replace function public.commit_statement_import(p_user_id uuid, p_payload jsonb)
  returns jsonb
@@ -87,7 +89,7 @@ begin
 
   -- New rows are inserted; a row with the same key from a lower-ranked source
   -- is replaced; anything another source of equal or better rank already
-  -- reported under its own key is skipped. Within one source the key decides.
+  -- reported under its own key is skipped. Between trades reports the key decides.
   with written as (
     insert into public.asset_transactions (
       user_id, asset_id, import_id, account_ref, txn_date, txn_type, raw_type, description,
@@ -103,7 +105,7 @@ begin
         and i.match_key is not null
         and m.match_key = i.match_key
         and m.source_key <> i.source_key
-        and m.source_kind <> v_kind
+        and (m.source_kind <> v_kind or v_kind <> 'indmoney_trades')
         and public.investment_source_rank(m.source_kind) >= v_rank
     )
     on conflict (user_id, source_key) do update
