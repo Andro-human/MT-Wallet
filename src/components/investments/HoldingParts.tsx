@@ -66,6 +66,7 @@ export function ReturnsStrip({
   returns,
   xirr,
   day = null,
+  xirrDays = null,
   loading = false,
 }: {
   value: number | null;
@@ -73,6 +74,8 @@ export function ReturnsStrip({
   returns: number | null;
   xirr: number | null;
   day?: DayChange | null;
+  /** Days the XIRR spans; under a year earns a caution. */
+  xirrDays?: number | null;
   loading?: boolean;
 }) {
   const returnsPct = returns !== null && invested ? returns / invested : null;
@@ -97,7 +100,11 @@ export function ReturnsStrip({
       <Stat label="Total returns" loading={loading} note={returnsPct !== null ? percent(returnsPct) : undefined}>
         <p className={cn(statFigure, gainTone(returns))}>{returns !== null ? signedRupee(returns) : '—'}</p>
       </Stat>
-      <Stat label="XIRR" loading={loading} note="a year, money-weighted">
+      <Stat
+        label="XIRR"
+        loading={loading}
+        note={xirr !== null && xirrDays !== null && xirrDays < 365 ? 'under 1 year: annualised, so it can overstate' : 'a year, money-weighted'}
+      >
         <p className={cn(statFigure, 'text-foreground')}>{xirr !== null ? xirrPercent(xirr) : '—'}</p>
       </Stat>
     </div>

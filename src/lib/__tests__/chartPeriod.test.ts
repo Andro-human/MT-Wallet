@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { axisTicks, readChartDefaults, withinPeriod } from '@/lib/chartPeriod';
+import { axisTicks, defaultsToSave, readChartDefaults, withinPeriod } from '@/lib/chartPeriod';
 
 const pts = ['2025-11-30', '2026-05-31', '2026-08-31', '2026-09-30', '2026-10-31', '2026-11-30', '2026-12-02'].map((date) => ({ date }));
 
@@ -16,9 +16,26 @@ describe('chart period', () => {
   });
 
   it('reads a stored default leniently', () => {
-    expect(readChartDefaults({ period: '3Y', view: 'investments' })).toEqual({ period: '3Y', view: 'investments' });
-    expect(readChartDefaults({ period: '2W' })).toEqual({ period: '1Y', view: 'net_worth' });
-    expect(readChartDefaults(null)).toEqual({ period: '1Y', view: 'net_worth' });
+    expect(readChartDefaults({ period: '3Y', view: 'investments', benchmark: 'nasdaq100' })).toEqual({
+      period: '3Y',
+      view: 'investments',
+      benchmark: 'nasdaq100',
+    });
+    expect(readChartDefaults({ period: '2W', benchmark: 'ftse' })).toEqual({ period: '1Y', view: 'net_worth', benchmark: 'category' });
+    expect(readChartDefaults(null)).toEqual({ period: '1Y', view: 'net_worth', benchmark: 'category' });
+  });
+  it('saves defaults over the stored object, keeping keys it does not set', () => {
+    expect(defaultsToSave({ period: '3Y', other: 1 }, { period: '1Y', view: 'investments', benchmark: 'nifty500' })).toEqual({
+      period: '1Y',
+      view: 'investments',
+      benchmark: 'nifty500',
+      other: 1,
+    });
+    expect(defaultsToSave(null, { period: 'ALL', view: 'net_worth', benchmark: 'category' })).toEqual({
+      period: 'ALL',
+      view: 'net_worth',
+      benchmark: 'category',
+    });
   });
 });
 

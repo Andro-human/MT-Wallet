@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { format } from 'date-fns';
@@ -13,8 +13,10 @@ import { GrowthChart } from '@/components/investments/GrowthChart';
 import { netWorthSeries, seriesOf } from '@/lib/investmentHistory';
 import { withinPeriod } from '@/lib/chartPeriod';
 import { useChartPrefs } from '@/hooks/useChartPrefs';
+import { useBenchmarkComparison } from '@/hooks/useBenchmarkComparison';
+import { BenchmarkPicker, BenchmarkSummary } from '@/components/investments/BenchmarkSummary';
 import { CLASS_SLUG, useInvestmentHistory, useInvestments, type AssetClassKey, type AssetClassView, type FundHolding } from '@/hooks/useInvestments';
-import { topMovers } from '@/lib/investmentMath';
+import { topMovers, xirrSpanDays } from '@/lib/investmentMath';
 import { useCardDues, useCardDuesHistory } from '@/hooks/useCardDues';
 import type { BankAccountInfo } from '@/hooks/useBankAccounts';
 import type { CardDue } from '@/lib/cardDues';
@@ -160,8 +162,15 @@ export default function NetWorthPage() {
     const dates = (bank?.holdings ?? []).flatMap((h) => h.balances.map((b) => b.as_of));
     return dates.length ? dates.sort()[0] : null;
   }, [bank]);
-  const chartPoints = withinPeriod(worthView ? (worth?.points ?? []) : growth, prefs.period, today);
-  const chartLoading = historyLoading || (worthView && (duesHistory.isLoading || dues.isLoading || !worth));
+  const allInvestments = useCallback(() => true, []);
+  const bench = useBenchmarkComparison(allInvestments, prefs.view === 'benchmark', prefs.period, prefs.benchmark);
+  const benchView = prefs.view === 'benchmark' && bench.available;
+  const chartPoints = benchView
+    ? (bench.comparison?.points ?? [])
+    : withinPeriod(worthView ? (worth?.points ?? []) : growth, prefs.period, today);
+  const chartLoading = benchView
+    ? bench.isLoading || (!bench.comparison && bench.available && !bench.error)
+    : historyLoading || (worthView && (duesHistory.isLoading || dues.isLoading || !worth));
   const hasCards = dues.cards.length > 0;
   const [showIdleCards, setShowIdleCards] = useState(false);
   const spentCards = dues.cards.filter((d) => d.spent > 0);
@@ -249,6 +258,7 @@ export default function NetWorthPage() {
             invested={totals?.invested ?? null}
             returns={totals?.unrealisedGain ?? null}
             xirr={totals?.xirr ?? null}
+            xirrDays={xirrSpanDays(holdings)}
           />
 
           {!isLoading && totals && (
@@ -283,11 +293,17 @@ export default function NetWorthPage() {
               controls={{
                 period: prefs.period,
                 onPeriod: prefs.setPeriod,
-                view: prefs.view,
+                view: benchView || prefs.view !== 'benchmark' ? prefs.view : 'investments',
+                views: [
+                  { key: 'net_worth', label: 'Net worth' },
+                  { key: 'investments', label: 'Investments' },
+                  ...(bench.available ? [{ key: 'benchmark' as const, label: 'vs Benchmark' }] : []),
+                ],
                 onView: prefs.setView,
                 isDefault: prefs.isDefault(true),
                 onMakeDefault: () => prefs.saveDefault(true),
                 saving: prefs.saving,
+                picker: benchView ? <BenchmarkPicker value={prefs.benchmark} onChange={prefs.setBenchmark} /> : undefined,
               }}
               note={
                 worthView ? (
@@ -298,6 +314,14 @@ export default function NetWorthPage() {
                       <> Bank balances count from {day(bankSince)}, the first one entered.</>
                     )}
                   </>
+                ) : undefined
+              }
+              benchmarkLabel={bench.comparison?.label}
+              summary={
+                benchView && bench.comparison ? (
+                  <BenchmarkSummary comparison={bench.comparison} />
+                ) : benchView && bench.error ? (
+                  <p>{bench.error}</p>
                 ) : undefined
               }
             />

@@ -1,14 +1,19 @@
 export const CHART_PERIODS = ['3M', '6M', '1Y', '3Y', 'ALL'] as const;
 export type ChartPeriod = (typeof CHART_PERIODS)[number];
-export const CHART_VIEWS = ['net_worth', 'investments'] as const;
+export const CHART_VIEWS = ['net_worth', 'investments', 'benchmark'] as const;
 export type ChartView = (typeof CHART_VIEWS)[number];
+
+/** What the vs Benchmark line puts the money into: each holding's category index, or one index for all. */
+export const BENCHMARK_CHOICES = ['category', 'nifty50', 'nifty500', 'sp500', 'nasdaq100'] as const;
+export type BenchmarkChoice = (typeof BENCHMARK_CHOICES)[number];
 
 export interface ChartDefaults {
   period: ChartPeriod;
   view: ChartView;
+  benchmark: BenchmarkChoice;
 }
 
-export const FALLBACK_CHART_DEFAULTS: ChartDefaults = { period: '1Y', view: 'net_worth' };
+export const FALLBACK_CHART_DEFAULTS: ChartDefaults = { period: '1Y', view: 'net_worth', benchmark: 'category' };
 
 const MONTHS: Record<Exclude<ChartPeriod, 'ALL'>, number> = { '3M': 3, '6M': 6, '1Y': 12, '3Y': 36 };
 
@@ -18,7 +23,15 @@ export function readChartDefaults(raw: unknown): ChartDefaults {
   return {
     period: (CHART_PERIODS as readonly unknown[]).includes(r.period) ? (r.period as ChartPeriod) : FALLBACK_CHART_DEFAULTS.period,
     view: (CHART_VIEWS as readonly unknown[]).includes(r.view) ? (r.view as ChartView) : FALLBACK_CHART_DEFAULTS.view,
+    benchmark: (BENCHMARK_CHOICES as readonly unknown[]).includes(r.benchmark)
+      ? (r.benchmark as BenchmarkChoice)
+      : FALLBACK_CHART_DEFAULTS.benchmark,
   };
+}
+
+/** What to store as the defaults: the stored object with these fields replaced, so keys saved elsewhere survive. */
+export function defaultsToSave(stored: unknown, next: ChartDefaults): Record<string, unknown> {
+  return { ...(stored && typeof stored === 'object' && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {}), ...next };
 }
 
 /** Points dated on or after `today` less the period. Never fewer than two while two exist. */

@@ -6,9 +6,11 @@ import { BalanceRow, FdRow } from '@/components/investments/ManualHoldingRows';
 import { useInvestmentActions } from '@/components/investments/investmentActions';
 import { BackLink, HoldingFacts, Ledger, ReturnsStrip } from '@/components/investments/HoldingParts';
 import { unitPlaces } from '@/components/investments/format';
-import { useInvestmentHistory, useInvestments } from '@/hooks/useInvestments';
+import { useFundPerformance, useInvestmentHistory, useInvestments } from '@/hooks/useInvestments';
+import { FundStanding } from '@/components/investments/FundPerformance';
 import { GrowthChart } from '@/components/investments/GrowthChart';
 import { seriesOf } from '@/lib/investmentHistory';
+import { xirrSpanDays } from '@/lib/investmentMath';
 import { withinPeriod } from '@/lib/chartPeriod';
 import { useChartPrefs } from '@/hooks/useChartPrefs';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -23,6 +25,7 @@ export default function InvestmentAssetPage() {
   const h = c?.holdings.find((x) => x.assetId === assetId);
   const { history, isLoading: historyLoading } = useInvestmentHistory();
   const prefs = useChartPrefs();
+  const perf = useFundPerformance();
   const charted = !!h && h.kind !== 'cash' && !h.valueOnly && !h.incompleteHistory;
   const growth = useMemo(
     () =>
@@ -117,12 +120,16 @@ export default function InvestmentAssetPage() {
             invested={counted && h.held ? h.invested : null}
             returns={counted && h.held ? h.unrealisedGain : null}
             xirr={counted ? h.xirr : null}
+            xirrDays={xirrSpanDays([h])}
             day={h.held ? h.dayChange : null}
           />
           <div className="mb-8">
             <HoldingFacts holding={h} showDay={false} />
           </div>
           {charted && chart}
+          {h.asset.asset_class === 'mutual_fund' && h.asset.amfi_code && (
+            <FundStanding perf={perf.data?.get(h.asset.amfi_code)} loading={perf.isLoading} />
+          )}
           <section>
             <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground border-b border-border/60 pb-1.5 mb-1">
               Transactions

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { format } from 'date-fns';
@@ -7,9 +7,14 @@ import { BalanceRow, FdRow } from '@/components/investments/ManualHoldingRows';
 import { useInvestmentActions } from '@/components/investments/investmentActions';
 import { BackLink, HoldingRow, ReturnsStrip, Stat, statFigure } from '@/components/investments/HoldingParts';
 import { HOLDING_NOUN, PRICED, day, plural, rupee } from '@/components/investments/format';
-import { useInvestmentHistory, useInvestments, type AssetClassView } from '@/hooks/useInvestments';
+import { useFundPerformance, useInvestmentHistory, useInvestments, type AssetClassView, type FundHolding } from '@/hooks/useInvestments';
+import { useBenchmarkComparison } from '@/hooks/useBenchmarkComparison';
+import { BenchmarkPicker, BenchmarkSummary } from '@/components/investments/BenchmarkSummary';
+import { FundPerformanceSection } from '@/components/investments/FundPerformance';
+import type { ChartView } from '@/lib/chartPeriod';
 import { GrowthChart } from '@/components/investments/GrowthChart';
 import { leftOutCount, seriesOf } from '@/lib/investmentHistory';
+import { xirrSpanDays } from '@/lib/investmentMath';
 import { withinPeriod } from '@/lib/chartPeriod';
 import { useChartPrefs } from '@/hooks/useChartPrefs';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -69,6 +74,11 @@ export default function InvestmentClassPage() {
         : [],
     [history, view, c, members, today],
   );
+  const [chartView, setChartView] = useState<ChartView>('investments');
+  const inClass = useCallback((h: FundHolding) => members.has(h.assetId), [members]);
+  const bench = useBenchmarkComparison(inClass, chartView === 'benchmark', prefs.period, prefs.benchmark);
+  const benchView = chartView === 'benchmark' && bench.available;
+  const perf = useFundPerformance();
 
   if (isLoading) {
     return (
@@ -139,6 +149,7 @@ export default function InvestmentClassPage() {
           invested={t.invested > 0 ? t.invested : null}
           returns={t.invested > 0 ? t.unrealisedGain : null}
           xirr={t.xirr}
+          xirrDays={xirrSpanDays(c.holdings)}
           day={t.dayChange}
         />
       )}
@@ -148,21 +159,44 @@ export default function InvestmentClassPage() {
 
       {c.key !== 'bank' && (
         <GrowthChart
-          points={withinPeriod(growth, prefs.period, today)}
-          loading={historyLoading}
+          points={benchView ? (bench.comparison?.points ?? []) : withinPeriod(growth, prefs.period, today)}
+          loading={benchView ? bench.isLoading || (!bench.comparison && !bench.error) : historyLoading}
           controls={{
             period: prefs.period,
             onPeriod: prefs.setPeriod,
+            view: benchView ? 'benchmark' : 'investments',
+            views: bench.available
+              ? [
+                  { key: 'investments', label: 'Growth' },
+                  { key: 'benchmark', label: 'vs Benchmark' },
+                ]
+              : undefined,
+            onView: setChartView,
             isDefault: prefs.isDefault(false),
             onMakeDefault: () => prefs.saveDefault(false),
             saving: prefs.saving,
+            picker: benchView ? <BenchmarkPicker value={prefs.benchmark} onChange={prefs.setBenchmark} /> : undefined,
           }}
+          benchmarkLabel={bench.comparison?.label}
+          summary={
+            benchView && bench.comparison ? (
+              <BenchmarkSummary comparison={bench.comparison} />
+            ) : benchView && bench.error ? (
+              <p>{bench.error}</p>
+            ) : undefined
+          }
           note={
-            leftOutCount(c.holdings, () => true) > 0
-              ? `${plural(leftOutCount(c.holdings, () => true), noun.held)} with incomplete history or a balance alone left out of both lines.`
-              : undefined
+            benchView
+              ? undefined
+              : leftOutCount(c.holdings, () => true) > 0
+                ? `${plural(leftOutCount(c.holdings, () => true), noun.held)} with incomplete history or a balance alone left out of both lines.`
+                : undefined
           }
         />
+      )}
+
+      {c.key === 'mutual_fund' && (
+        <FundPerformanceSection funds={c.holdings} perf={perf.data} loading={perf.isLoading} slug={c.slug} />
       )}
 
       <section>
