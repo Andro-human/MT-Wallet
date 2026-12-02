@@ -203,6 +203,7 @@ export interface ChartControlsProps {
   isDefault: boolean;
   onMakeDefault: () => void;
   saving: boolean;
+  saveFailed?: boolean;
   /** Shown beside the period chips. */
   picker?: React.ReactNode;
 }
@@ -514,7 +515,7 @@ export function GrowthChart({
             disabled={controls.saving}
             className="text-2xs font-mono uppercase tracking-wider text-primary hover:underline underline-offset-4 transition-colors disabled:opacity-60"
           >
-            {controls.saving ? 'Saving…' : 'Make default'}
+            {controls.saving ? 'Saving…' : controls.saveFailed ? 'Not saved · retry' : 'Make default'}
           </button>
         )}
       </div>

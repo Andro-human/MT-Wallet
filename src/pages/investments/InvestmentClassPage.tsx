@@ -195,6 +195,7 @@ export default function InvestmentClassPage() {
             isDefault: prefs.isDefault(false),
             onMakeDefault: () => prefs.saveDefault(false),
             saving: prefs.saving,
+            saveFailed: !!prefs.saveError,
             picker: benchView ? <BenchmarkPicker value={prefs.benchmark} onChange={prefs.setBenchmark} /> : undefined,
           }}
           benchmarkLabel={bench.comparison?.label}

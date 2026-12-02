@@ -104,7 +104,13 @@ export function ReturnsStrip({
       <Stat
         label="XIRR"
         loading={loading}
-        note={xirr !== null && xirrDays !== null && xirrDays < 365 ? 'under 1 year: annualised, so it can overstate' : 'a year, money-weighted'}
+        note={
+          xirr === null
+            ? undefined
+            : xirrDays !== null && xirrDays < 365
+              ? 'under 1 year: annualised, so it can overstate'
+              : 'a year, money-weighted'
+        }
       >
         <p className={cn(statFigure, 'text-foreground')}>{xirr !== null ? xirrPercent(xirr) : '—'}</p>
       </Stat>

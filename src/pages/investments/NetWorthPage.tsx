@@ -280,6 +280,7 @@ export default function NetWorthPage() {
                 isDefault: prefs.isDefault(true),
                 onMakeDefault: () => prefs.saveDefault(true),
                 saving: prefs.saving,
+                saveFailed: !!prefs.saveError,
                 picker: benchView ? <BenchmarkPicker value={prefs.benchmark} onChange={prefs.setBenchmark} /> : undefined,
               }}
               note={

@@ -78,6 +78,7 @@ export default function InvestmentAssetPage() {
         isDefault: prefs.isDefault(false),
         onMakeDefault: () => prefs.saveDefault(false),
         saving: prefs.saving,
+        saveFailed: !!prefs.saveError,
       }}
     />
   );

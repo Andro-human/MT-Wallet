@@ -21,10 +21,19 @@ const pp = (n: number) => `${Math.abs(n * 100).toFixed(2)} percentage points`;
 export function ComparisonLine({ c }: { c: FundComparison }) {
   if (c.cagr === null || !c.group || c.group.median === null) return null;
   const gap = c.cagr - c.group.median;
+  const level = Math.abs(gap) < 0.00005;
   return (
     <span>
-      <span className={gap > 0 ? 'text-gold' : 'text-foreground'}>{gap >= 0 ? 'beat' : 'trails'}</span> the {c.group.label}{' '}
-      median ({pct(c.group.median)}) by {pp(gap)}
+      {level ? (
+        <>
+          <span className="text-foreground">matches</span> the {c.group.label} median ({pct(c.group.median)})
+        </>
+      ) : (
+        <>
+          <span className={gap > 0 ? 'text-gold' : 'text-foreground'}>{gap > 0 ? 'beat' : 'trails'}</span> the {c.group.label}{' '}
+          median ({pct(c.group.median)}) by {pp(gap)}
+        </>
+      )}
       {c.percentile !== null && <> · better than {Math.round(c.percentile * 100)}% of {c.group.peer_count} funds</>}
       {c.viaDirect && <> · ranked by its Direct plan; yours returned {c.ownCagr !== null ? pct(c.ownCagr) : '—'}</>}
     </span>
