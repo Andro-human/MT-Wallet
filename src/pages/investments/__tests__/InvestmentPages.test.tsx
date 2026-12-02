@@ -184,7 +184,7 @@ describe('liabilities', () => {
       available: { value: 40000, at: '2026-12-01T10:00:00Z' },
       isCard: true,
     };
-    dues.current = { cards: [{ card: cardAccount, spent: 2000, count: 3 }], total: 2000, monthStart: '', isLoading: false };
+    dues.current = { cards: [{ card: cardAccount, charged: 2000, count: 3 }], total: 2000, monthStart: '', isLoading: false };
     try {
       at('/investments');
       expect(screen.getByText(rupee(view.totals.netWorth - 2000))).toBeInTheDocument();
