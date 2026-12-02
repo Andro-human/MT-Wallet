@@ -243,7 +243,7 @@ export default function InvestmentClassPage() {
         {closed.length > 0 && (
           <button
             onClick={() => setShowClosed((v) => !v)}
-            className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary/70 hover:text-primary transition-colors"
+            className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary hover:underline underline-offset-4 transition-colors"
           >
             {showClosed ? 'Hide' : 'Show'} {plural(closed.length, noun.closed)}
           </button>

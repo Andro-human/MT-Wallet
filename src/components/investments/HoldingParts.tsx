@@ -161,13 +161,13 @@ export function Ledger({ rows, places }: { rows: AssetTransactionRow[]; places: 
       ))}
       {pages > 1 && (
         <div className="mt-3 flex items-center justify-between">
-          <button className={cn(pager, 'text-primary/80 hover:text-primary')} disabled={current === 0} onClick={() => setPage(current - 1)}>
+          <button className={cn(pager, 'text-primary hover:underline underline-offset-4')} disabled={current === 0} onClick={() => setPage(current - 1)}>
             ← Newer
           </button>
           <span className="text-2xs font-mono text-muted-foreground">
             {current * LEDGER_PAGE + 1}–{current * LEDGER_PAGE + shown.length} of {rows.length}
           </span>
-          <button className={cn(pager, 'text-primary/80 hover:text-primary')} disabled={current === pages - 1} onClick={() => setPage(current + 1)}>
+          <button className={cn(pager, 'text-primary hover:underline underline-offset-4')} disabled={current === pages - 1} onClick={() => setPage(current + 1)}>
             Older →
           </button>
         </div>

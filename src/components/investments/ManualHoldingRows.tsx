@@ -31,7 +31,7 @@ const ON_MATURITY_TEXT = {
 } as const;
 
 const actionClass =
-  'text-[10px] font-mono uppercase tracking-wider text-primary/70 hover:text-primary transition-colors disabled:opacity-50';
+  'text-[10px] font-mono uppercase tracking-wider text-primary hover:underline underline-offset-4 transition-colors disabled:opacity-50';
 
 function Bar({ value, maxValue, index }: { value: number | null; maxValue: number; index: number }) {
   const width = maxValue > 0 && value ? (value / maxValue) * 100 : 0;

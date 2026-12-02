@@ -389,7 +389,7 @@ export default function NetWorthPage() {
                     {idleCards.length > 0 && (
                       <button
                         onClick={() => setShowIdleCards((v) => !v)}
-                        className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary/70 hover:text-primary transition-colors"
+                        className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary hover:underline underline-offset-4 transition-colors"
                       >
                         {showIdleCards ? 'Hide' : 'Show'} {plural(idleCards.length, 'card')} with no charges
                       </button>
@@ -403,7 +403,7 @@ export default function NetWorthPage() {
                   !dues.isLoading && (
                     <p className="py-3 text-xs text-muted-foreground">
                       No cards marked. Mark your credit cards on the{' '}
-                      <Link to="/bank-accounts" className="text-primary/80 hover:text-primary">
+                      <Link to="/bank-accounts" className="text-primary hover:underline underline-offset-4">
                         Bank Accounts
                       </Link>{' '}
                       page and their spend this month is taken off net worth.

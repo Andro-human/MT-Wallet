@@ -512,7 +512,7 @@ export function GrowthChart({
           <button
             onClick={controls.onMakeDefault}
             disabled={controls.saving}
-            className="text-2xs font-mono uppercase tracking-wider text-primary/80 hover:text-primary transition-colors disabled:opacity-60"
+            className="text-2xs font-mono uppercase tracking-wider text-primary hover:underline underline-offset-4 transition-colors disabled:opacity-60"
           >
             {controls.saving ? 'Saving…' : 'Make default'}
           </button>
