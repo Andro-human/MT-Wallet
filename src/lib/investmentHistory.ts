@@ -136,8 +136,8 @@ export function portfolioHistory(input: {
   return out;
 }
 
-/** In both chart lines: not bank cash, not a balance alone, not an incomplete history. */
-export const counts = (h: Holding) => !h.isCash && !h.valueOnly && !h.incompleteHistory;
+/** In both chart lines: not bank cash, not a balance alone, not an incomplete history, not awaiting a CAS. */
+export const counts = (h: Holding) => !h.isCash && !h.valueOnly && !h.incompleteHistory && !h.awaitingCas;
 
 /** Current value and invested value of the selected holdings. Bank cash, value-only
  *  balances and incomplete histories are left out of both, so the gap is the returns. */
@@ -176,7 +176,7 @@ export function seriesOf(
 
 /** Holdings that would be drawn but are left out for incomplete history or a value-only balance. */
 export function leftOutCount(holdings: Holding[], select: (h: Holding) => boolean): number {
-  return holdings.filter((h) => select(h) && h.held && !h.isCash && (h.valueOnly || h.incompleteHistory)).length;
+  return holdings.filter((h) => select(h) && h.held && !h.isCash && (h.valueOnly || h.incompleteHistory || !!h.awaitingCas)).length;
 }
 
 /** What a net worth point is made of. */

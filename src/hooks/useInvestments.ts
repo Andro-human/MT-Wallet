@@ -16,6 +16,8 @@ import {
 import { portfolioHistory, type FxPoint, type HistoryMonth, type MonthPrice } from '@/lib/investmentHistory';
 import type { BenchmarkKey, BenchmarkPrice } from '@/lib/benchmarkMath';
 import { cdslCheck, type CdslFund, type CdslHoldingRow } from '@/lib/cdslCheck';
+import { cdslEstimates, type CdslMovementRecord, type EstimateFund } from '@/lib/cdslEstimates';
+import type { AwaitingCas } from '@/lib/investmentMath';
 
 const KEY = 'investments';
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
@@ -55,6 +57,8 @@ export interface AssetTransactionRow {
   amount_inr: number | null;
   source_kind: string;
   created_at: string;
+  /** Present only on rows estimated from a CDSL statement, which are never stored. */
+  estimated?: { creditDate: string; navDate: string };
 }
 
 export interface ObservationRow {
@@ -91,6 +95,29 @@ interface FxRateRow {
   inr_per_unit: number;
 }
 
+interface DepositoryHoldingRow {
+  import_id: string;
+  period_end: string;
+  account_ref: string;
+  isin: string;
+  name: string;
+  security_type: string;
+  units: number;
+}
+
+interface DepositoryMovementRow {
+  import_id: string;
+  account_ref: string;
+  isin: string;
+  row_ordinal: number;
+  txn_date: string;
+  units: number;
+  closing_units: number;
+  kind: CdslMovementRecord['kind'];
+  nav: number | null;
+  nav_date: string | null;
+}
+
 interface InvestmentData {
   assets: AssetRow[];
   transactions: AssetTransactionRow[];
@@ -101,6 +128,8 @@ interface InvestmentData {
   imports: StatementImportRow[];
   smsBalances: SmsBalanceRow[];
   accountAliases: AccountAlias[];
+  depositoryHoldings: DepositoryHoldingRow[];
+  depositoryMovements: DepositoryMovementRow[];
 }
 
 /** The latest rate published on or before `date`, else the oldest one held. */
@@ -240,7 +269,95 @@ const toLedgerTxns = (rows: AssetTransactionRow[]): LedgerTxn[] =>
     amount: t.amount,
     currency: t.currency,
     amountInr: t.amount_inr,
+    estimated: t.estimated,
   }));
+
+const FUND_LEDGER_SOURCE = 'cas_detailed';
+
+interface Estimates {
+  rows: AssetTransactionRow[];
+  awaiting: Map<string, AwaitingCas>;
+}
+
+const estimatesCache = new WeakMap<InvestmentData, Estimates>();
+
+/** Rows estimated from CDSL for funds whose ledger only the detailed CAS writes. */
+function estimatesFor(data: InvestmentData): Estimates {
+  const cached = estimatesCache.get(data);
+  if (cached) return cached;
+  const ledgerByAsset = new Map<string, AssetTransactionRow[]>();
+  for (const t of data.transactions) ledgerByAsset.set(t.asset_id, [...(ledgerByAsset.get(t.asset_id) ?? []), t]);
+  const casAsOf = new Map<string, string>();
+  for (const o of data.observations) {
+    if (o.source_kind !== FUND_LEDGER_SOURCE) continue;
+    const seen = casAsOf.get(o.asset_id);
+    if (!seen || o.as_of > seen) casAsOf.set(o.asset_id, o.as_of);
+  }
+  const funds: EstimateFund[] = data.assets
+    .filter((a) => a.asset_class === 'mutual_fund' && a.isin)
+    .filter((a) => (ledgerByAsset.get(a.id) ?? []).every((t) => t.source_kind === FUND_LEDGER_SOURCE))
+    .map((a) => ({
+      assetId: a.id,
+      isin: a.isin!,
+      ledger: toLedgerTxns(ledgerByAsset.get(a.id) ?? []),
+      casAsOf: casAsOf.get(a.id) ?? null,
+    }));
+  const casEnds = data.imports.filter((i) => i.source_kind === FUND_LEDGER_SOURCE).map((i) => i.period_end).sort();
+  const result = cdslEstimates({
+    statements: data.imports
+      .filter((i) => i.source_kind === 'cdsl_cas' && i.period_start)
+      .map((i) => ({ importId: i.id, periodStart: i.period_start!, periodEnd: i.period_end })),
+    holdings: data.depositoryHoldings.map((h) => ({
+      importId: h.import_id,
+      accountRef: h.account_ref,
+      isin: h.isin,
+      securityType: h.security_type,
+      units: h.units,
+    })),
+    movements: data.depositoryMovements.map((m) => ({
+      importId: m.import_id,
+      accountRef: m.account_ref,
+      isin: m.isin,
+      rowOrdinal: m.row_ordinal,
+      date: m.txn_date,
+      units: m.units,
+      closingUnits: m.closing_units,
+      kind: m.kind,
+      nav: m.nav,
+      navDate: m.nav_date,
+    })),
+    funds,
+    latestCasEnd: casEnds[casEnds.length - 1] ?? null,
+  });
+  const estimates: Estimates = {
+    awaiting: result.awaiting,
+    rows: result.rows.map((t) => ({
+      id: t.id,
+      asset_id: t.assetId,
+      account_ref: t.accountRef,
+      txn_date: t.date,
+      txn_type: t.type,
+      raw_type: null,
+      description: null,
+      units: Number(t.units),
+      price: t.price === null || t.price === undefined ? null : Number(t.price),
+      amount: Number(t.amount),
+      currency: 'INR',
+      fx_rate: null,
+      fx_rate_date: null,
+      amount_inr: Number(t.amount),
+      source_kind: 'cdsl_estimate',
+      created_at: '',
+      estimated: t.estimated,
+    })),
+  };
+  estimatesCache.set(data, estimates);
+  return estimates;
+}
+
+/** The ledger with CDSL estimates merged in, by date. */
+const withEstimates = (data: InvestmentData) =>
+  [...data.transactions, ...estimatesFor(data).rows].sort((a, b) => a.txn_date.localeCompare(b.txn_date));
 
 function useInvestmentData() {
   const { user } = useAuth();
@@ -249,9 +366,33 @@ function useInvestmentData() {
     queryKey: [KEY, user?.id],
     queryFn: async (): Promise<InvestmentData> => {
       if (!user) {
-        return { assets: [], transactions: [], observations: [], prices: [], recentPrices: [], fxRates: [], imports: [], smsBalances: [], accountAliases: [] };
+        return {
+          assets: [],
+          transactions: [],
+          observations: [],
+          prices: [],
+          recentPrices: [],
+          fxRates: [],
+          imports: [],
+          smsBalances: [],
+          accountAliases: [],
+          depositoryHoldings: [],
+          depositoryMovements: [],
+        };
       }
-      const [assets, transactions, observations, prices, recentPrices, fxRates, imports, smsBalances, accountAliases] = await Promise.all([
+      const [
+        assets,
+        transactions,
+        observations,
+        prices,
+        recentPrices,
+        fxRates,
+        imports,
+        smsBalances,
+        accountAliases,
+        depositoryHoldings,
+        depositoryMovements,
+      ] = await Promise.all([
         fetchAll<AssetRow>(() =>
           db
             .from('assets')
@@ -313,8 +454,36 @@ function useInvestmentData() {
         ),
         fetchSmsBalances(user.id),
         fetchAccountAliases(user.id),
+        fetchAll<DepositoryHoldingRow>(() =>
+          db
+            .from('depository_holdings')
+            .select('import_id, period_end, account_ref, isin, name, security_type, units')
+            .eq('user_id', user.id)
+            .order('period_end', { ascending: true })
+            .order('id', { ascending: true }),
+        ),
+        fetchAll<DepositoryMovementRow>(() =>
+          db
+            .from('depository_movements')
+            .select('import_id, account_ref, isin, row_ordinal, txn_date, units, closing_units, kind, nav, nav_date')
+            .eq('user_id', user.id)
+            .order('txn_date', { ascending: true })
+            .order('id', { ascending: true }),
+        ),
       ]);
-      return { assets, transactions, observations, prices, recentPrices, fxRates, imports, smsBalances, accountAliases };
+      return {
+        assets,
+        transactions,
+        observations,
+        prices,
+        recentPrices,
+        fxRates,
+        imports,
+        smsBalances,
+        accountAliases,
+        depositoryHoldings,
+        depositoryMovements,
+      };
     },
     enabled: !!user,
   });
@@ -327,7 +496,9 @@ export function useInvestments() {
     const data = query.data;
     if (!data) return null;
 
-    const ledgerTxns = toLedgerTxns(data.transactions);
+    const estimates = estimatesFor(data);
+    const ledgerRows = withEstimates(data);
+    const ledgerTxns = toLedgerTxns(ledgerRows);
     const smsByAsset = latestSmsBalances(
       data.assets.filter((a) => a.asset_class === 'bank'),
       data.smsBalances,
@@ -373,6 +544,7 @@ export function useInvestments() {
       asOf: format(new Date(), 'yyyy-MM-dd'),
       assets: data.assets.map((a) => ({ id: a.id, assetClass: a.asset_class, terms: a.terms })),
       transactions: ledgerTxns,
+      awaitingCas: estimates.awaiting,
       prices: data.prices.map(priced),
       previousPrices: [...previous.values()].map(priced),
       observations: valuedObservations.map((o) => ({
@@ -388,8 +560,8 @@ export function useInvestments() {
 
     const assetById = new Map(data.assets.map((a) => [a.id, a]));
     const ledgerByAsset = new Map<string, AssetTransactionRow[]>();
-    for (let i = data.transactions.length - 1; i >= 0; i--) {
-      const t = data.transactions[i];
+    for (let i = ledgerRows.length - 1; i >= 0; i--) {
+      const t = ledgerRows[i];
       const list = ledgerByAsset.get(t.asset_id) ?? [];
       list.push(t);
       ledgerByAsset.set(t.asset_id, list);
@@ -520,7 +692,7 @@ export function useInvestmentHistory() {
     const lastMonth = m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`;
     const computed = portfolioHistory({
       assets: data.assets.map((a) => ({ id: a.id, assetClass: a.asset_class, terms: a.terms })),
-      transactions: toLedgerTxns(data.transactions),
+      transactions: toLedgerTxns(withEstimates(data)),
       observations: data.observations
         .filter((o) => o.source_kind !== 'sms')
         .map((o) => ({ assetId: o.asset_id, accountRef: o.account_ref, asOf: o.as_of, units: o.units, value: o.value })),
@@ -618,28 +790,22 @@ const latestBy = <T extends { as_of: string }>(rows: T[], key: (r: T) => string)
 /** Each held fund's returns against its category peers, keyed by AMFI code. */
 /** The latest CDSL statement against the funds on record. Null when it shows nothing new. */
 export function useCdslCheck() {
-  const { user } = useAuth();
   const base = useInvestmentData();
   const { view } = useInvestments();
-  const rows = useQuery({
-    queryKey: [KEY, 'cdsl-holdings', user?.id],
-    queryFn: async (): Promise<CdslHoldingRow[]> =>
-      (
-        await fetchAll<{ isin: string; name: string; period_end: string; units: number | string }>(() =>
-          db
-            .from('depository_holdings')
-            .select('isin, name, period_end, units')
-            .eq('user_id', user!.id)
-            .eq('security_type', 'mutual_fund')
-            .order('period_end', { ascending: true })
-            .order('id', { ascending: true }),
-        )
-      ).map((r) => ({ ...r, units: Number(r.units) })),
-    enabled: !!user,
-    staleTime: 6 * 60 * 60 * 1000,
-  });
   const check = useMemo(() => {
-    if (!rows.data || !view || !base.data) return null;
+    if (!view || !base.data) return null;
+    const statements = base.data.imports.filter((i) => i.source_kind === 'cdsl_cas');
+    const latest = statements.reduce<StatementImportRow | null>(
+      (best, s) =>
+        !best || s.period_end > best.period_end || (s.period_end === best.period_end && (s.period_start ?? '') > (best.period_start ?? ''))
+          ? s
+          : best,
+      null,
+    );
+    if (!latest) return null;
+    const rows: CdslHoldingRow[] = base.data.depositoryHoldings
+      .filter((h) => h.security_type === 'mutual_fund' && (h.import_id === latest.id || h.period_end < latest.period_end))
+      .map((h) => ({ isin: h.isin, name: h.name, period_end: h.period_end, units: Number(h.units) }));
     const casAsOf = new Map<string, string>();
     for (const o of base.data.observations) {
       if (o.source_kind !== 'cas_detailed') continue;
@@ -647,11 +813,15 @@ export function useCdslCheck() {
       if (!seen || o.as_of > seen) casAsOf.set(o.asset_id, o.as_of);
     }
     const funds: CdslFund[] = view.holdings
-      .filter((h) => h.asset.asset_class === 'mutual_fund' && h.asset.isin)
+      .filter((h) => h.asset.asset_class === 'mutual_fund' && h.asset.isin && !h.awaitingCas)
       .map((h) => ({ assetId: h.assetId, isin: h.asset.isin!, name: h.asset.name, units: h.units, casAsOf: casAsOf.get(h.assetId) ?? null }));
-    return cdslCheck(rows.data, funds);
-  }, [rows.data, view, base.data]);
-  return { check, isLoading: rows.isLoading };
+    const awaitingIsins = new Set(view.holdings.filter((h) => h.awaitingCas).map((h) => h.asset.isin));
+    return cdslCheck(
+      rows.filter((r) => !awaitingIsins.has(r.isin)),
+      funds,
+    );
+  }, [view, base.data]);
+  return { check, isLoading: base.isLoading };
 }
 
 export function useFundPerformance() {
