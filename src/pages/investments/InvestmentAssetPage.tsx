@@ -51,7 +51,7 @@ export default function InvestmentAssetPage() {
   if (!c || !h) {
     return (
       <div className="py-16 text-center">
-        <BackLink to={c ? `/investments/${c.slug}` : '/investments'} label={c ? c.label : 'Net worth'} />
+        <BackLink to={c ? `/net-worth/${c.slug}` : '/net-worth'} label={c ? c.label : 'Net worth'} />
         <p className="font-medium">Nothing here</p>
         <p className="text-sm text-muted-foreground mt-1">This holding no longer exists, or the link is wrong.</p>
       </div>
@@ -76,7 +76,7 @@ export default function InvestmentAssetPage() {
 
   return (
     <>
-      <BackLink to={`/investments/${c.slug}`} label={c.label} />
+      <BackLink to={`/net-worth/${c.slug}`} label={c.label} />
       <motion.div
         initial={{ opacity: 0, y: -12 }}
         animate={{ opacity: 1, y: 0 }}

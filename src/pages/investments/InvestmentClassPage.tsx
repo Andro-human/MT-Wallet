@@ -102,7 +102,7 @@ export default function InvestmentClassPage() {
   if (!c) {
     return (
       <div className="py-16 text-center">
-        <BackLink to="/investments" label="Net worth" />
+        <BackLink to="/net-worth" label="Net worth" />
         <p className="font-medium">Nothing here</p>
         <p className="text-sm text-muted-foreground mt-1">You hold nothing of this kind, or the link is wrong.</p>
       </div>
@@ -123,7 +123,7 @@ export default function InvestmentClassPage() {
 
   return (
     <>
-      <BackLink to="/investments" label="Net worth" />
+      <BackLink to="/net-worth" label="Net worth" />
       <motion.div
         initial={{ opacity: 0, y: -12 }}
         animate={{ opacity: 1, y: 0 }}
@@ -212,7 +212,7 @@ export default function InvestmentClassPage() {
 
       <section>
         {rows.map((h, i) => {
-          const open = () => navigate(`/investments/${c.slug}/${h.assetId}`);
+          const open = () => navigate(`/net-worth/${c.slug}/${h.assetId}`);
           const shell = { holding: h, index: i, maxValue, expanded: false, onToggle: open };
           if (h.kind === 'fd') {
             return <FdRow key={h.assetId} {...shell} onEdit={() => actions.editFd(h)} onClose={(mode) => actions.closeFd(h, mode)} />;
@@ -229,7 +229,7 @@ export default function InvestmentClassPage() {
               />
             );
           }
-          return <HoldingRow key={h.assetId} holding={h} index={i} maxValue={maxValue} to={`/investments/${c.slug}/${h.assetId}`} />;
+          return <HoldingRow key={h.assetId} holding={h} index={i} maxValue={maxValue} to={`/net-worth/${c.slug}/${h.assetId}`} />;
         })}
         {closed.length > 0 && (
           <button

@@ -37,7 +37,7 @@ function ClassRow({ c, index, maxValue }: { c: AssetClassView; index: number; ma
       transition={{ delay: Math.min(index, 12) * 0.02, duration: 0.3 }}
       className="border-b border-border/50 last:border-b-0 py-3.5"
     >
-      <Link to={`/investments/${c.slug}`} className="group block">
+      <Link to={`/net-worth/${c.slug}`} className="group block">
         <div className="flex items-baseline justify-between gap-3">
           <span className="font-heading text-lg font-normal truncate group-hover:text-primary transition-colors">
             {c.label}
@@ -92,7 +92,7 @@ function MoverList({ title, rows }: { title: string; rows: FundHolding[] }) {
         rows.map((h) => (
           <Link
             key={h.assetId}
-            to={`/investments/${CLASS_SLUG[h.asset.asset_class as AssetClassKey]}/${h.assetId}`}
+            to={`/net-worth/${CLASS_SLUG[h.asset.asset_class as AssetClassKey]}/${h.assetId}`}
             className="group flex items-baseline justify-between gap-3 py-2 border-b border-border/30 last:border-b-0"
           >
             <span className="text-sm truncate group-hover:text-primary transition-colors">{h.asset.name}</span>
@@ -372,7 +372,7 @@ export default function NetWorthPage() {
                 <section>
                   <div className="flex items-baseline justify-between gap-3 border-b border-border/60 pb-1.5">
                     <Link
-                      to={`/investments/${bank.slug}`}
+                      to={`/net-worth/${bank.slug}`}
                       className="text-2xs font-mono uppercase tracking-widest text-muted-foreground hover:text-primary transition-colors"
                     >
                       Bank · {plural(bankRows.length, 'account')}
@@ -386,7 +386,7 @@ export default function NetWorthPage() {
                       index={i}
                       maxValue={maxBank}
                       expanded={false}
-                      onToggle={() => navigate(`/investments/${bank.slug}/${h.assetId}`)}
+                      onToggle={() => navigate(`/net-worth/${bank.slug}/${h.assetId}`)}
                       today={today}
                       onAddBalance={() => actions.addBalance('bank', { assetId: h.assetId, name: h.asset.name })}
                     />

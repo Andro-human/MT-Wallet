@@ -111,7 +111,7 @@ export function FundPerformanceSection({
             shown.map(({ h, c }) => (
               <Link
                 key={h.assetId}
-                to={`/investments/${slug}/${h.assetId}`}
+                to={`/net-worth/${slug}/${h.assetId}`}
                 className="group block border-b border-border/40 last:border-b-0 py-3"
               >
                 <div className="flex items-baseline justify-between gap-3">

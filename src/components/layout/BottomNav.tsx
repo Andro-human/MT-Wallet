@@ -6,10 +6,10 @@ import { cn } from '@/lib/utils';
 const navItems = [
   { to: '/', icon: Home, label: 'Home' },
   { to: '/transactions', icon: Receipt, label: 'Activity' },
+  { to: '/insights', icon: TrendingUp, label: 'Insights' },
+  { to: '/net-worth', icon: Sprout, label: 'Net worth' },
   { to: '/settings/budgets', icon: Wallet, label: 'Budgets' },
   { to: '/subscriptions', icon: Repeat, label: 'Subs' },
-  { to: '/insights', icon: TrendingUp, label: 'Insights' },
-  { to: '/investments', icon: Sprout, label: 'Invest' },
   { to: '/debt', icon: HandCoins, label: 'Debt' },
   { to: '/settings', icon: Settings, label: 'Settings' },
 ];
@@ -52,7 +52,7 @@ export function BottomNav() {
                   />
                 )}
                 <span className={cn(
-                  "text-[9px] uppercase tracking-widest mt-1.5 font-mono",
+                  "text-[9px] uppercase tracking-widest mt-1.5 font-mono whitespace-nowrap",
                   isActive ? "text-foreground" : "text-muted-foreground"
                 )}>
                   {isActive ? item.label : ''}
