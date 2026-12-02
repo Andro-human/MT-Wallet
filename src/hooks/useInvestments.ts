@@ -15,6 +15,7 @@ import {
 } from '@/lib/investmentMath';
 import { portfolioHistory, type FxPoint, type HistoryMonth, type MonthPrice } from '@/lib/investmentHistory';
 import type { BenchmarkKey, BenchmarkPrice } from '@/lib/benchmarkMath';
+import { cdslCheck, type CdslFund, type CdslHoldingRow } from '@/lib/cdslCheck';
 
 const KEY = 'investments';
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL;
@@ -615,6 +616,44 @@ const latestBy = <T extends { as_of: string }>(rows: T[], key: (r: T) => string)
 };
 
 /** Each held fund's returns against its category peers, keyed by AMFI code. */
+/** The latest CDSL statement against the funds on record. Null when it shows nothing new. */
+export function useCdslCheck() {
+  const { user } = useAuth();
+  const base = useInvestmentData();
+  const { view } = useInvestments();
+  const rows = useQuery({
+    queryKey: [KEY, 'cdsl-holdings', user?.id],
+    queryFn: async (): Promise<CdslHoldingRow[]> =>
+      (
+        await fetchAll<{ isin: string; name: string; period_end: string; units: number | string }>(() =>
+          db
+            .from('depository_holdings')
+            .select('isin, name, period_end, units')
+            .eq('user_id', user!.id)
+            .eq('security_type', 'mutual_fund')
+            .order('period_end', { ascending: true })
+            .order('id', { ascending: true }),
+        )
+      ).map((r) => ({ ...r, units: Number(r.units) })),
+    enabled: !!user,
+    staleTime: 6 * 60 * 60 * 1000,
+  });
+  const check = useMemo(() => {
+    if (!rows.data || !view || !base.data) return null;
+    const casAsOf = new Map<string, string>();
+    for (const o of base.data.observations) {
+      if (o.source_kind !== 'cas_detailed') continue;
+      const seen = casAsOf.get(o.asset_id);
+      if (!seen || o.as_of > seen) casAsOf.set(o.asset_id, o.as_of);
+    }
+    const funds: CdslFund[] = view.holdings
+      .filter((h) => h.asset.asset_class === 'mutual_fund' && h.asset.isin)
+      .map((h) => ({ assetId: h.assetId, isin: h.asset.isin!, name: h.asset.name, units: h.units, casAsOf: casAsOf.get(h.assetId) ?? null }));
+    return cdslCheck(rows.data, funds);
+  }, [rows.data, view, base.data]);
+  return { check, isLoading: rows.isLoading };
+}
+
 export function useFundPerformance() {
   const { user } = useAuth();
   const base = useInvestmentData();
@@ -710,6 +749,7 @@ export type ImportErrorCode =
   | 'no_stock_trades'
   | 'checks_failed'
   | 'bse_order_truncated'
+  | StatementCode
   | 'unauthorized'
   | 'too_large'
   | 'network'
@@ -719,7 +759,7 @@ const IMPORT_ERROR_TEXT: Record<ImportErrorCode, string> = {
   bad_password: 'That password did not open the file. Check it and try again.',
   unreadable: 'This file could not be read as a statement PDF.',
   unsupported:
-    'This file is not one that can be imported: a detailed CAMS + KFintech statement, a Groww contract note, an EPF passbook, a Groww stock order history or holdings file, an INDmoney trades or holdings report, or a CoinDCX trade report.',
+    'This file is not one that can be imported: a detailed CAMS + KFintech statement, a CDSL statement, a Groww contract note, an EPF passbook, a Groww stock order history or holdings file, an INDmoney trades or holdings report, or a CoinDCX trade report.',
   fx_unavailable: 'The USD/INR rates for these trades could not be fetched. Nothing was imported; try again later.',
   unsupported_layout: "This contract note's layout is not supported yet. Nothing was imported.",
   unsupported_day: 'This kind of trading day is not supported yet. Nothing was imported.',
@@ -727,6 +767,13 @@ const IMPORT_ERROR_TEXT: Record<ImportErrorCode, string> = {
   checks_failed: 'This contract note does not add up. Nothing was imported.',
   bse_order_truncated:
     'A BSE order number on this contract note is cut short. Import the Groww order history first, then this note. Nothing was imported.',
+  not_detailed: 'This is a summary statement. Request the detailed CAS, which lists every transaction.',
+  no_period: 'The statement period could not be read. Nothing was imported.',
+  not_owner: 'This statement includes folios or accounts that are not registered to your PAN.',
+  unexpected_kind: 'This file is not the kind of statement expected. Nothing was imported.',
+  units_do_not_add_up: "A security's movements in this statement do not add up. Nothing was imported.",
+  units_do_not_chain: "A security's opening balance in this statement does not follow from its previous row. Nothing was imported.",
+  holdings_differ: "A security's closing balance differs from the statement's holdings list. Nothing was imported.",
   invalid_request: 'The file did not reach the server intact. Choose it again and retry.',
   refused: 'The statement was read but cannot be imported.',
   unauthorized: 'The server rejected your API key. Check it in Settings.',
@@ -763,7 +810,24 @@ function fileToBase64(file: File): Promise<string> {
 }
 
 /** The server's wording for these names the failed check; it never quotes the document. */
-const CONTRACT_NOTE_CODES = ['unsupported_layout', 'unsupported_day', 'no_stock_trades', 'checks_failed', 'bse_order_truncated'];
+const STATEMENT_CODES = [
+  'not_detailed',
+  'no_period',
+  'not_owner',
+  'unexpected_kind',
+  'units_do_not_add_up',
+  'units_do_not_chain',
+  'holdings_differ',
+] as const;
+type StatementCode = (typeof STATEMENT_CODES)[number];
+const CONTRACT_NOTE_CODES: string[] = [
+  'unsupported_layout',
+  'unsupported_day',
+  'no_stock_trades',
+  'checks_failed',
+  'bse_order_truncated',
+  ...STATEMENT_CODES,
+];
 
 const KNOWN_CODES: ReadonlySet<string> = new Set([
   'bad_password',
