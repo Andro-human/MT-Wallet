@@ -1,5 +1,5 @@
 import { xirr, type CashFlow, type Holding } from './investmentMath';
-import { counts, pointOf, type ChartPoint, type FxPoint } from './investmentHistory';
+import { counts, leftOutToday, pointOf, type ChartPoint, type FxPoint } from './investmentHistory';
 
 export const BENCHMARK_KEYS = [
   'nifty50',
@@ -131,7 +131,8 @@ export function benchmarkSeries(input: {
   priceInr: (key: BenchmarkKey, date: string) => number | null;
   rebase: boolean;
 }): BenchmarkSeries {
-  const scoped = (h: Holding) => input.select(h) && counts(h);
+  const leftOut = leftOutToday(input.flowsFrom);
+  const scoped = (h: Holding) => input.select(h) && counts(h) && !leftOut.has(h.assetId);
   const snaps = input.snapshots;
   const empty: BenchmarkSeries = {
     points: [],

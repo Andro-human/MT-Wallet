@@ -189,7 +189,7 @@ export default function NetWorthPage() {
       >
         <div>
           <h1 className="text-3xl font-heading font-bold text-foreground leading-none">Net worth</h1>
-          <p className="text-xs font-mono text-muted-foreground mt-2 uppercase tracking-widest">
+          <p className="hidden sm:block text-xs font-mono text-muted-foreground mt-2 uppercase tracking-widest">
             Investments and bank balances, less card dues
           </p>
         </div>
@@ -309,13 +309,13 @@ export default function NetWorthPage() {
               }}
               note={
                 worthView ? (
-                  <>
+                  <span className="hidden sm:inline">
                     Each month-end is investments plus bank balances, less that month's card spend. At cost counts
                     investments at what you paid, so the gold band between the lines is your returns.
                     {bankSince && chartPoints.length > 0 && bankSince > chartPoints[0].date && (
                       <> Bank balances count from {day(bankSince)}, the first one entered.</>
                     )}
-                  </>
+                  </span>
                 ) : undefined
               }
               benchmarkLabel={bench.comparison?.label}
@@ -338,7 +338,7 @@ export default function NetWorthPage() {
               <p className="mt-3 text-2xl font-semibold currency-display">
                 <DayAmount change={today1D} />
               </p>
-              <p className="mt-0.5 text-2xs text-muted-foreground">
+              <p className="hidden sm:block mt-0.5 text-2xs text-muted-foreground">
                 1D returns on investments: each holding's move since its previous price
               </p>
               <div className="mt-5 grid gap-6 sm:grid-cols-2">
@@ -417,7 +417,7 @@ export default function NetWorthPage() {
                         {showIdleCards ? 'Hide' : 'Show'} {plural(idleCards.length, 'card')} with no charges
                       </button>
                     )}
-                    <p className="mt-2 text-2xs text-muted-foreground">
+                    <p className="hidden sm:block mt-2 text-2xs text-muted-foreground">
                       Card dues are everything charged to the cards you marked this calendar month, in IST, less
                       refunds, including charges you don't count as spending, like a gift card load.
                     </p>
