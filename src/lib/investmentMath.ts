@@ -165,7 +165,14 @@ export interface Holding {
   pension: number | null;
   /** A ledger's rows up to its latest balance entry do not add up to that balance. */
   balanceMismatch: boolean;
+  /** Units valued: the ledger's, or for an incomplete history the latest statement's plus later rows. */
   units: number;
+  /** Units the imported rows add up to; differs from `units` only for an incomplete history. */
+  ledgerUnits: number;
+  /** An incomplete history with more sold than bought and no statement: units, value and returns are unknown. */
+  unitsUnknown: boolean;
+  /** Statement date the units of an incomplete history come from. */
+  valuedFromStatement: string | null;
   /** FIFO cost of the units still held, in rupees. Null when history is incomplete. */
   invested: number | null;
   /** units x latest price, in rupees. Null when the asset has no price, or no exchange rate for a foreign price. */
@@ -216,6 +223,8 @@ export interface PortfolioTotals {
   xirr: number | null;
   /** Holdings left out of invested, gains and XIRR for incomplete history. */
   excludedCount: number;
+  /** Of those, held ones with no value either (units unknown, or deposit terms unreadable). */
+  excludedNoValueCount: number;
   /** Funds valued from CDSL units and left out of invested, gains and XIRR until the next CAS. */
   awaitingCasCount: number;
   /** Rupees put in by purchases estimated from CDSL, and how many estimated rows the totals include. */
@@ -633,18 +642,25 @@ export function computeHolding(
   const { invested, realised, dividends, charges, incomplete } = inr;
   const flows: CashFlow[] = inr.flows.map((f) => ({ date: f.date, amount: rupees(f.paise) }));
 
-  const held = unitsScaled > unitTolerance;
+  const observed = latestObservedUnits(observations);
+  const fromStatement =
+    incomplete && observed !== null
+      ? toUnits(observed.units) + txns.reduce((sum, t) => (t.date > observed.asOf ? sum + toUnits(t.units) : sum), 0n)
+      : null;
+  const unitsUnknown = incomplete && fromStatement === null && unitsScaled < -unitTolerance;
+  const valued = fromStatement ?? (unitsUnknown ? null : unitsScaled);
+  const held = valued === null || valued > unitTolerance;
   const nativeCurrency = txns.find((t) => !isRupee(t.currency))?.currency ?? price?.currency ?? 'INR';
   const priceInRupees = price !== null && isRupee(price.currency);
   const fxScaled = price === null ? null : fxOf(price);
   const nativeValuePaise =
-    price === null
+    price === null || valued === null
       ? null
       : divRound(
-          unitsScaled * toScaled(price.price, PRICE_DECIMALS),
+          valued * toScaled(price.price, PRICE_DECIMALS),
           10n ** BigInt(UNIT_DECIMALS + PRICE_DECIMALS - MONEY_DECIMALS),
         );
-  const valuePaise = price === null ? null : rupeeValue(unitsScaled, price);
+  const valuePaise = price === null || valued === null ? null : rupeeValue(valued, price);
 
   let native: NativeFigures | null = null;
   if (!isRupee(nativeCurrency)) {
@@ -667,8 +683,6 @@ export function computeHolding(
     rate = xirr([...flows, ...terminal]);
   }
 
-  const observed = latestObservedUnits(observations);
-
   return {
     assetId,
     kind: 'units',
@@ -679,7 +693,10 @@ export function computeHolding(
     fd: null,
     pension: null,
     balanceMismatch: false,
-    units: unitsNumber(unitsScaled),
+    units: valued === null ? 0 : unitsNumber(valued),
+    ledgerUnits: unitsNumber(unitsScaled),
+    unitsUnknown,
+    valuedFromStatement: fromStatement === null ? null : observed!.asOf,
     invested: incomplete ? null : rupees(invested),
     value: valuePaise === null ? null : rupees(valuePaise),
     unrealisedGain: incomplete || valuePaise === null ? null : rupees(valuePaise - invested),
@@ -697,9 +714,11 @@ export function computeHolding(
     observedAsOf: observed?.asOf ?? null,
     // An estimated credit can be dated on the statement day itself (NAV of the allotment day).
     unitsMismatch:
-      observed !== null && !agreesWithObservation(txns.filter((t) => !t.estimated), observed, unitTolerance),
+      fromStatement === null &&
+      observed !== null &&
+      !agreesWithObservation(txns.filter((t) => !t.estimated), observed, unitTolerance),
     flows,
-    dayChange: day ? dayChange(txns, inr.flows, price, day.previousPrice, day.asOf) : null,
+    dayChange: day && fromStatement === null && !unitsUnknown ? dayChange(txns, inr.flows, price, day.previousPrice, day.asOf) : null,
     estimated: estimatedSummary(txns),
     awaitingCas: null,
   };
@@ -720,6 +739,8 @@ function withCdslUnits(h: Holding, awaiting: AwaitingCas, price: LatestPrice | n
     ...h,
     held: unitsScaled > UNIT_TOLERANCE_SCALED,
     units: unitsNumber(unitsScaled),
+    unitsUnknown: false,
+    valuedFromStatement: null,
     value: valuePaise === null ? null : rupees(valuePaise),
     invested: null,
     unrealisedGain: null,
@@ -745,6 +766,9 @@ function blankHolding(assetId: string, kind: ValuationKind): Holding {
     pension: null,
     balanceMismatch: false,
     units: 0,
+    ledgerUnits: 0,
+    unitsUnknown: false,
+    valuedFromStatement: null,
     invested: null,
     value: null,
     unrealisedGain: null,
@@ -832,8 +856,9 @@ export function computeFdHolding(
   });
 
   if (close) {
-    // The close amount is everything paid that day, so a payout due the same day is inside it.
-    const payouts = paidBy(close.date, false);
+    // The close amount is everything paid that day, so a payout due the same day is inside it;
+    // a close after maturity is the maturity payment, landing late, with the last payout inside it.
+    const payouts = paidBy(close.date < terms.maturityDate ? close.date : terms.maturityDate, false);
     const closedPaise = abs(rupeeAmount(close));
     const receivedPaise = sumOf(payouts);
     return withXirr({
@@ -1063,6 +1088,7 @@ export function totalsOf(holdings: Holding[]): PortfolioTotals {
   let unrealised = 0n;
   let realised = 0n;
   let excludedCount = 0;
+  let excludedNoValueCount = 0;
   let unpricedCount = 0;
   let valueOnlyCount = 0;
   let awaitingCasCount = 0;
@@ -1092,6 +1118,7 @@ export function totalsOf(holdings: Holding[]): PortfolioTotals {
     }
     if (h.incompleteHistory) {
       excludedCount += 1;
+      if (h.held && (h.unitsUnknown || (h.kind === 'fd' && h.fd === null))) excludedNoValueCount += 1;
       continue;
     }
     if (h.awaitingCas) {
@@ -1123,6 +1150,7 @@ export function totalsOf(holdings: Holding[]): PortfolioTotals {
     realisedGain: rupees(realised),
     xirr: xirrComputable ? xirr(flows) : null,
     excludedCount,
+    excludedNoValueCount,
     awaitingCasCount,
     estimatedAmount: rupees(estimatedPaise),
     estimatedCount,

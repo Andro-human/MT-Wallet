@@ -219,3 +219,17 @@ describe('period change', () => {
     expect(periodChange(pts.slice(0, 1))).toBeNull();
   });
 });
+
+describe('an incomplete history over the months', () => {
+  it('has no value before the first statement and the statement’s units after it', () => {
+    const history = portfolioHistory({
+      assets: [{ id: 'a', assetClass: 'in_stock' }],
+      transactions: [txn('a', '2026-01-10', 'sell', -10, -1000)],
+      observations: [{ assetId: 'a', accountRef: 'acct', asOf: '2026-02-15', units: 20 }],
+      monthPrices: [mp('a', '2026-01', 100), mp('a', '2026-02', 110)],
+      fx: [],
+      lastMonth: '2026-02',
+    });
+    expect(history.map((m) => m.holdings[0].value)).toEqual([null, 2200]);
+  });
+});

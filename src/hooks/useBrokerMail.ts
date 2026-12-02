@@ -1,4 +1,5 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { useProfile } from './useProfile';
@@ -166,4 +167,19 @@ export function useStatementPassword() {
       queryClient.invalidateQueries({ queryKey: ['investments'] });
     },
   });
+}
+
+/**
+ * Imports run in the background after a check, retry or pick, so the holdings
+ * reload when a newly imported email shows up rather than on the next refocus.
+ */
+export function useRefreshOnImport(lastProcessed: Pick<BrokerMailRow, 'id' | 'updated_at'> | null | undefined) {
+  const queryClient = useQueryClient();
+  const seen = useRef<string | null | undefined>(undefined);
+  const key = lastProcessed === undefined ? undefined : lastProcessed ? `${lastProcessed.id}@${lastProcessed.updated_at}` : null;
+  useEffect(() => {
+    if (key === undefined) return;
+    if (seen.current !== undefined && seen.current !== key) queryClient.invalidateQueries({ queryKey: ['investments'] });
+    seen.current = key;
+  }, [key, queryClient]);
 }
