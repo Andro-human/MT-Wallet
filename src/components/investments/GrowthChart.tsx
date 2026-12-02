@@ -8,12 +8,26 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { gainTone, percent, rupee, signedRupee } from './format';
 
-const tick = { fill: 'hsl(var(--muted-foreground))', fontSize: 10, fontFamily: 'IBM Plex Mono, monospace' };
+const tick = {
+  fill: 'hsl(var(--muted-foreground))',
+  fontSize: 10,
+  fontFamily: 'IBM Plex Mono, monospace',
+};
 const asDate = (d: string) => new Date(`${d}T12:00:00`);
 const compact = (n: number) => formatINRCompact(n, 1);
 const signedCompact = (n: number) => `${n > 0 ? '+' : n < 0 ? '−' : ''}${compact(Math.abs(n))}`;
-const PERIOD_LABEL: Record<ChartPeriod, string> = { '3M': '3M', '6M': '6M', '1Y': '1Y', '3Y': '3Y', ALL: 'All' };
-const VIEW_LABEL: Record<ChartView, string> = { net_worth: 'Net worth', investments: 'Investments' };
+const PERIOD_LABEL: Record<ChartPeriod, string> = {
+  '3M': '3M',
+  '6M': '6M',
+  '1Y': '1Y',
+  '3Y': '3Y',
+  ALL: 'All',
+};
+export interface ChartLabels {
+  value: string;
+  compare: string;
+  gap: string;
+}
 
 function useWide() {
   const query = '(min-width: 640px)';
@@ -41,11 +55,13 @@ function ChartTooltip({
   payload,
   lastDate,
   worth,
+  labels,
 }: {
   active?: boolean;
   payload?: { payload: Row }[];
   lastDate: string;
   worth: boolean;
+  labels: ChartLabels;
 }) {
   if (!active || !payload?.length) return null;
   const p = payload[0].payload;
@@ -59,7 +75,7 @@ function ChartTooltip({
         {p.estimated ? ' · estimated' : ''}
       </p>
       <p className={row}>
-        <span>{worth ? 'net worth' : 'current value'}</span>
+        <span>{labels.value}</span>
         <span className="amount">{rupee(p.value)}</span>
       </p>
       {worth && b ? (
@@ -80,14 +96,14 @@ function ChartTooltip({
       ) : (
         p.invested !== null && (
           <p className={cn(row, 'text-muted-foreground')}>
-            <span>invested</span>
+            <span>{labels.compare}</span>
             <span className="amount">{rupee(p.invested)}</span>
           </p>
         )
       )}
       {returns !== null && (
         <p className={cn(row, 'mt-0.5 pt-0.5 border-t border-border/60')}>
-          <span>returns</span>
+          <span>{labels.gap}</span>
           <span className={cn('amount', gainTone(returns))}>{signedRupee(returns)}</span>
         </p>
       )}
@@ -155,7 +171,7 @@ function ValueDot({
   );
 }
 
-function LegendLine({ dashed, label }: { dashed?: boolean; label: string }) {
+function LegendLine({ dashed, dotted, label }: { dashed?: boolean; dotted?: boolean; label: string }) {
   return (
     <span className="flex items-center gap-1.5">
       <svg width="14" height="2" aria-hidden>
@@ -164,9 +180,10 @@ function LegendLine({ dashed, label }: { dashed?: boolean; label: string }) {
           y1="1"
           x2="14"
           y2="1"
-          stroke={dashed ? 'hsl(var(--muted-foreground))' : 'hsl(var(--foreground))'}
+          stroke={dashed || dotted ? 'hsl(var(--muted-foreground))' : 'hsl(var(--foreground))'}
           strokeWidth="2"
-          strokeDasharray={dashed ? '4 3' : undefined}
+          strokeLinecap={dotted ? 'round' : undefined}
+          strokeDasharray={dotted ? '0.5 3.5' : dashed ? '4 3' : undefined}
         />
       </svg>
       {label}
@@ -179,12 +196,15 @@ const chip = 'px-2 py-0.5 rounded text-2xs font-mono uppercase tracking-wider tr
 export interface ChartControlsProps {
   period: ChartPeriod;
   onPeriod: (p: ChartPeriod) => void;
-  /** Present only where the view can be switched. */
   view?: ChartView;
+  /** Tabs to switch between; none hides them. */
+  views?: { key: ChartView; label: string }[];
   onView?: (v: ChartView) => void;
   isDefault: boolean;
   onMakeDefault: () => void;
   saving: boolean;
+  /** Shown beside the period chips. */
+  picker?: React.ReactNode;
 }
 
 /** Value over time, as month-ends then today, against invested (or, for net worth, net worth at cost).
@@ -194,15 +214,26 @@ export function GrowthChart({
   loading,
   controls,
   note,
+  benchmarkLabel = 'benchmark',
+  summary,
 }: {
   points: ChartPoint[];
   loading: boolean;
   controls: ChartControlsProps;
   note?: React.ReactNode;
+  benchmarkLabel?: string;
+  /** Replaces the period summary line. */
+  summary?: React.ReactNode;
 }) {
   const wide = useWide();
   const syncId = useId();
   const worth = controls.view === 'net_worth';
+  const bench = controls.view === 'benchmark';
+  const labels: ChartLabels = bench
+    ? { value: 'portfolio', compare: benchmarkLabel, gap: 'vs benchmark' }
+    : worth
+      ? { value: 'net worth', compare: 'at cost', gap: 'returns' }
+      : { value: 'current value', compare: 'invested', gap: 'returns' };
   const hasInvested = points.some((p) => p.invested !== null);
   const lastDate = points[points.length - 1]?.date ?? '';
   const values = points.flatMap((p) => (p.invested !== null ? [p.value, p.invested] : [p.value]));
@@ -232,22 +263,33 @@ export function GrowthChart({
   const fromLabel = change ? (change.from === lastDate ? 'Today' : format(asDate(change.from), 'MMM yyyy')) : '';
 
   return (
-    <section className="mb-8" aria-label={worth ? 'Net worth over time' : 'Current value against invested value over time'}>
-      <div className="flex items-baseline justify-between gap-3 mb-2">
-        {controls.view && controls.onView ? (
+    <section
+      className="mb-8"
+      aria-label={
+        bench
+          ? 'Portfolio against benchmark over time'
+          : worth
+            ? 'Net worth over time'
+            : 'Current value against invested value over time'
+      }
+    >
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 mb-2">
+        {controls.views && controls.views.length > 1 && controls.onView ? (
           <div className="flex items-baseline gap-3" role="tablist">
-            {(['net_worth', 'investments'] as const).map((v) => (
+            {controls.views.map((v) => (
               <button
-                key={v}
+                key={v.key}
                 role="tab"
-                aria-selected={controls.view === v}
-                onClick={() => controls.onView!(v)}
+                aria-selected={controls.view === v.key}
+                onClick={() => controls.onView!(v.key)}
                 className={cn(
                   'text-2xs font-mono uppercase tracking-widest pb-0.5 border-b transition-colors',
-                  controls.view === v ? 'text-foreground border-foreground' : 'text-muted-foreground border-transparent hover:text-foreground',
+                  controls.view === v.key
+                    ? 'text-foreground border-foreground'
+                    : 'text-muted-foreground border-transparent hover:text-foreground',
                 )}
               >
-                {VIEW_LABEL[v]}
+                {v.label}
               </button>
             ))}
           </div>
@@ -255,30 +297,36 @@ export function GrowthChart({
           <h2 className="text-2xs font-mono uppercase tracking-widest text-muted-foreground">Growth</h2>
         )}
         <span className="flex items-center gap-3 text-2xs font-mono text-muted-foreground">
-          <LegendLine label={worth ? 'net worth' : 'current value'} />
-          {hasInvested && <LegendLine dashed label={worth ? 'at cost' : 'invested'} />}
+          <LegendLine label={labels.value} />
+          {hasInvested && <LegendLine dashed={!bench} dotted={bench} label={labels.compare} />}
         </span>
       </div>
 
-      {!loading && change && (
-        <p className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
-          <span className="font-mono uppercase tracking-wider">{fromLabel} → today</span>
-          <span className="amount">
-            {worth ? 'net worth' : 'current value'}{' '}
+      {!loading && summary ? (
+        <div className="mb-2 text-2xs text-muted-foreground">{summary}</div>
+      ) : (
+        !loading &&
+        change &&
+        !bench && (
+          <p className="mb-2 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-2xs text-muted-foreground">
+            <span className="font-mono uppercase tracking-wider">{fromLabel} → today</span>
+            <span className="amount">
+              {worth ? 'net worth' : 'current value'}{' '}
             <span className="text-foreground">{signedCompact(change.value)}</span>
-            {change.valuePct !== null ? ` (${percent(change.valuePct)})` : ''}
-          </span>
-          {!worth && change.invested !== null && (
-            <span className="amount">
-              invested <span className="text-foreground">{signedCompact(change.invested)}</span>
+              {change.valuePct !== null ? ` (${percent(change.valuePct)})` : ''}
             </span>
-          )}
-          {change.returns !== null && (
-            <span className="amount">
-              returns <span className={gainTone(change.returns)}>{signedCompact(change.returns)}</span>
-            </span>
-          )}
-        </p>
+            {!worth && change.invested !== null && (
+              <span className="amount">
+                invested <span className="text-foreground">{signedCompact(change.invested)}</span>
+              </span>
+            )}
+            {change.returns !== null && (
+              <span className="amount">
+                returns <span className={gainTone(change.returns)}>{signedCompact(change.returns)}</span>
+              </span>
+            )}
+          </p>
+        )
       )}
 
       {loading ? (
@@ -308,7 +356,7 @@ export function GrowthChart({
                 tickFormatter={(v: number) => compact(v).replace('₹', '')}
               />
               <Tooltip
-                content={<ChartTooltip lastDate={lastDate} worth={worth} />}
+                content={<ChartTooltip lastDate={lastDate} worth={worth} labels={labels} />}
                 cursor={{ stroke: 'hsl(var(--border))', strokeWidth: 1 }}
               />
               {hasInvested && (
@@ -335,10 +383,16 @@ export function GrowthChart({
                     type="monotone"
                     dataKey="invested"
                     stroke="hsl(var(--muted-foreground))"
-                    strokeWidth={1.5}
-                    strokeDasharray="4 3"
+                    strokeWidth={bench ? 2 : 1.5}
+                    strokeLinecap={bench ? 'round' : undefined}
+                    strokeDasharray={bench ? '0.5 4' : '4 3'}
                     dot={false}
-                    activeDot={{ r: 3, fill: 'hsl(var(--background))', stroke: 'hsl(var(--muted-foreground))', strokeWidth: 1.5 }}
+                    activeDot={{
+                      r: 3,
+                      fill: 'hsl(var(--background))',
+                      stroke: 'hsl(var(--muted-foreground))',
+                      strokeWidth: 1.5,
+                    }}
                     isAnimationActive={false}
                   />
                 </>
@@ -362,7 +416,12 @@ export function GrowthChart({
                     />
                   );
                 }}
-                activeDot={{ r: 3.5, fill: 'hsl(var(--background))', stroke: 'hsl(var(--foreground))', strokeWidth: 1.75 }}
+                activeDot={{
+                  r: 3.5,
+                  fill: 'hsl(var(--background))',
+                  stroke: 'hsl(var(--foreground))',
+                  strokeWidth: 1.75,
+                }}
                 isAnimationActive={false}
               />
             </ComposedChart>
@@ -372,7 +431,9 @@ export function GrowthChart({
 
       {!loading && points.length >= 2 && lastReturns !== null && (
         <div className="mt-1">
-          <p className="text-2xs font-mono uppercase tracking-widest text-muted-foreground">Returns</p>
+          <p className="text-2xs font-mono uppercase tracking-widest text-muted-foreground">
+            {bench ? 'Ahead of benchmark' : 'Returns'}
+          </p>
           <div className="h-[56px]" aria-label="Returns over time">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={rows} syncId={syncId} margin={{ top: 14, right: 6, bottom: 2, left: 44 }}>
@@ -396,7 +457,12 @@ export function GrowthChart({
                   stroke="hsl(var(--muted-foreground))"
                   strokeWidth={1}
                   isAnimationActive={false}
-                  activeDot={{ r: 2.5, fill: 'hsl(var(--background))', stroke: 'hsl(var(--foreground))', strokeWidth: 1.5 }}
+                  activeDot={{
+                    r: 2.5,
+                    fill: 'hsl(var(--background))',
+                    stroke: 'hsl(var(--foreground))',
+                    strokeWidth: 1.5,
+                  }}
                   dot={(props: { cx?: number; cy?: number; index?: number; key?: string }) => (
                     <ValueDot
                       key={props.key ?? `rdot-${props.index}`}
@@ -416,21 +482,24 @@ export function GrowthChart({
         </div>
       )}
 
-      <div className="mt-2 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-1" role="group" aria-label="Period">
-          {CHART_PERIODS.map((p) => (
-            <button
-              key={p}
-              onClick={() => controls.onPeriod(p)}
-              aria-pressed={controls.period === p}
-              className={cn(
-                chip,
-                controls.period === p ? 'bg-muted/40 text-foreground' : 'text-muted-foreground hover:text-foreground',
-              )}
-            >
-              {PERIOD_LABEL[p]}
-            </button>
-          ))}
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex items-center gap-1" role="group" aria-label="Period">
+            {CHART_PERIODS.map((p) => (
+              <button
+                key={p}
+                onClick={() => controls.onPeriod(p)}
+                aria-pressed={controls.period === p}
+                className={cn(
+                  chip,
+                  controls.period === p ? 'bg-muted/40 text-foreground' : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {PERIOD_LABEL[p]}
+              </button>
+            ))}
+          </div>
+          {controls.picker}
         </div>
         {controls.isDefault ? (
           <span className="text-2xs font-mono text-muted-foreground">default</span>

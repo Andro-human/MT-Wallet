@@ -1052,3 +1052,19 @@ export function topMovers<H extends Holding>(holdings: H[], count = 3): { gainer
     losers: moved.filter((h) => by(h) < 0).sort((a, b) => by(a) - by(b)).slice(0, count),
   };
 }
+
+/** Days from the first counted flow to the valuation date (or, once sold, the last flow).
+ *  An XIRR over less than a year annualises a short run and can overstate it. */
+export function xirrSpanDays(holdings: Holding[]): number | null {
+  let first: string | null = null;
+  let last: string | null = null;
+  for (const h of holdings) {
+    if (h.isCash || h.valueOnly || h.incompleteHistory) continue;
+    for (const f of h.flows) {
+      if (first === null || f.date < first) first = f.date;
+      if (last === null || f.date > last) last = f.date;
+    }
+    if (h.held && h.valueDate && (last === null || h.valueDate > last)) last = h.valueDate;
+  }
+  return first && last ? dayNumber(last) - dayNumber(first) : null;
+}

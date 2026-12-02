@@ -3,26 +3,29 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
 import { useProfile } from './useProfile';
-import { readChartDefaults, type ChartDefaults, type ChartPeriod, type ChartView } from '@/lib/chartPeriod';
+import { defaultsToSave, readChartDefaults, type BenchmarkChoice, type ChartPeriod, type ChartView } from '@/lib/chartPeriod';
 
-/** The chart's period and view, starting from the owner's saved default. */
+/** The chart's period, view and benchmark, starting from the owner's saved default. */
 export function useChartPrefs() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const { data: profile, isLoading } = useProfile();
-  const saved = readChartDefaults((profile as { investment_chart?: unknown } | null | undefined)?.investment_chart);
+  const stored = (profile as { investment_chart?: unknown } | null | undefined)?.investment_chart;
+  const saved = readChartDefaults(stored);
   const [period, setPeriod] = useState<ChartPeriod>(saved.period);
   const [view, setView] = useState<ChartView>(saved.view);
+  const [benchmark, setBenchmark] = useState<BenchmarkChoice>(saved.benchmark);
   const [touched, setTouched] = useState(false);
 
   useEffect(() => {
     if (isLoading || touched) return;
     setPeriod(saved.period);
     setView(saved.view);
-  }, [isLoading, touched, saved.period, saved.view]);
+    setBenchmark(saved.benchmark);
+  }, [isLoading, touched, saved.period, saved.view, saved.benchmark]);
 
   const save = useMutation({
-    mutationFn: async (next: ChartDefaults) => {
+    mutationFn: async (next: Record<string, unknown>) => {
       if (!user) throw new Error('Not authenticated');
       // investment_chart is newer than the generated Supabase types.
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -43,8 +46,15 @@ export function useChartPrefs() {
       setTouched(true);
       setView(v);
     },
-    isDefault: (withView: boolean) => period === saved.period && (!withView || view === saved.view),
-    saveDefault: (withView: boolean) => save.mutate({ period, view: withView ? view : saved.view }),
+    benchmark,
+    setBenchmark: (b: BenchmarkChoice) => {
+      setTouched(true);
+      setBenchmark(b);
+    },
+    isDefault: (withView: boolean) =>
+      period === saved.period && benchmark === saved.benchmark && (!withView || view === saved.view),
+    saveDefault: (withView: boolean) =>
+      save.mutate(defaultsToSave(stored, { period, view: withView ? view : saved.view, benchmark })),
     saving: save.isPending,
     saveError: save.error as Error | null,
   };

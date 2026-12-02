@@ -136,7 +136,8 @@ export function portfolioHistory(input: {
   return out;
 }
 
-const counts = (h: Holding) => !h.isCash && !h.valueOnly && !h.incompleteHistory;
+/** In both chart lines: not bank cash, not a balance alone, not an incomplete history. */
+export const counts = (h: Holding) => !h.isCash && !h.valueOnly && !h.incompleteHistory;
 
 /** Current value and invested value of the selected holdings. Bank cash, value-only
  *  balances and incomplete histories are left out of both, so the gap is the returns. */
