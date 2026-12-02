@@ -15,7 +15,7 @@ import {
   type AssetClassView,
   type FundHolding,
 } from '@/hooks/useInvestments';
-import { CdslClassNotice, CdslTotalsNote } from '@/components/investments/CdslNotice';
+import { CdslClassNotice, TotalsNotes } from '@/components/investments/CdslNotice';
 import { useBenchmarkComparison } from '@/hooks/useBenchmarkComparison';
 import { BenchmarkPicker, BenchmarkSummary } from '@/components/investments/BenchmarkSummary';
 import { FundPerformanceSection } from '@/components/investments/FundPerformance';
@@ -173,7 +173,7 @@ export default function InvestmentClassPage() {
       <p className="mb-6 text-2xs text-muted-foreground">
         <ClassNote c={c} />
       </p>
-      {c.key === 'mutual_fund' && <CdslTotalsNote totals={t} className="-mt-4 mb-6 space-y-1 text-2xs text-muted-foreground" />}
+      <TotalsNotes totals={t} className="-mt-4 mb-6 space-y-1 text-2xs text-muted-foreground" />
       {c.key === 'mutual_fund' && <CdslClassNotice check={cdsl.check} />}
 
       {c.key !== 'bank' && (
@@ -209,7 +209,7 @@ export default function InvestmentClassPage() {
             benchView
               ? undefined
               : leftOutCount(c.holdings, () => true) > 0
-                ? `${plural(leftOutCount(c.holdings, () => true), noun.held)} with incomplete history or a balance alone left out of both lines.`
+                ? `${plural(leftOutCount(c.holdings, () => true), noun.held)} with incomplete history, a balance alone or waiting for a CAS left out of both lines.`
                 : undefined
           }
         />

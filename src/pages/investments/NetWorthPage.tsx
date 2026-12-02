@@ -15,7 +15,7 @@ import { withinPeriod } from '@/lib/chartPeriod';
 import { useChartPrefs } from '@/hooks/useChartPrefs';
 import { useBenchmarkComparison } from '@/hooks/useBenchmarkComparison';
 import { BenchmarkPicker, BenchmarkSummary } from '@/components/investments/BenchmarkSummary';
-import { CdslTotalsNote } from '@/components/investments/CdslNotice';
+import { TotalsNotes } from '@/components/investments/CdslNotice';
 import { CLASS_SLUG, useInvestmentHistory, useInvestments, type AssetClassKey, type AssetClassView, type FundHolding } from '@/hooks/useInvestments';
 import { topMovers, xirrSpanDays } from '@/lib/investmentMath';
 import { useCardDues, useCardDuesHistory } from '@/hooks/useCardDues';
@@ -260,31 +260,7 @@ export default function NetWorthPage() {
             xirrDays={xirrSpanDays(holdings)}
           />
 
-          {!isLoading && totals && (
-            <div className="mb-8 space-y-1 text-2xs text-muted-foreground">
-              {totals.valueOnlyCount > 0 && (
-                <p>
-                  {plural(totals.valueOnlyCount, 'balance')} entered by hand{' '}
-                  {totals.valueOnlyCount === 1 ? 'counts' : 'count'} toward value only, since a balance alone has no
-                  contribution history.
-                </p>
-              )}
-              {totals.excludedCount > 0 && (
-                <p>
-                  {plural(totals.excludedCount, 'holding')} left out of invested value, returns and XIRR because{' '}
-                  {totals.excludedCount === 1 ? 'its' : 'their'} purchase history is incomplete.{' '}
-                  {totals.excludedCount === 1 ? 'It still counts' : 'They still count'} toward current value.
-                </p>
-              )}
-              <CdslTotalsNote totals={totals} className="space-y-1" />
-              {totals.unpricedCount > 0 && (
-                <p>
-                  {plural(totals.unpricedCount, 'holding')} without a price yet, left out of current value, invested
-                  value and returns until priced. XIRR is withheld.
-                </p>
-              )}
-            </div>
-          )}
+          {!isLoading && totals && <TotalsNotes totals={totals} className="mb-8 space-y-1 text-2xs text-muted-foreground" />}
 
           {!isLoading && (
             <GrowthChart

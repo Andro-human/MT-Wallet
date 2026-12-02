@@ -80,3 +80,32 @@ export function CdslFundNotice({ check, assetId }: { check: CdslCheck | null; as
     </p>
   );
 }
+
+/** Under a totals strip: every holding the totals leave out or estimate, and why. */
+export function TotalsNotes({ totals, className }: { totals: PortfolioTotals; className?: string }) {
+  return (
+    <div className={className}>
+      {totals.valueOnlyCount > 0 && (
+        <p>
+          {plural(totals.valueOnlyCount, 'balance')} entered by hand{' '}
+          {totals.valueOnlyCount === 1 ? 'counts' : 'count'} toward value only, since a balance alone has no
+          contribution history.
+        </p>
+      )}
+      {totals.excludedCount > 0 && (
+        <p>
+          {plural(totals.excludedCount, 'holding')} left out of invested value, returns and XIRR because{' '}
+          {totals.excludedCount === 1 ? 'its' : 'their'} purchase history is incomplete.{' '}
+          {totals.excludedCount === 1 ? 'It still counts' : 'They still count'} toward current value.
+        </p>
+      )}
+      <CdslTotalsNote totals={totals} className="space-y-1" />
+      {totals.unpricedCount > 0 && (
+        <p>
+          {plural(totals.unpricedCount, 'holding')} without a price yet, left out of current value, invested value and
+          returns until priced. XIRR is withheld.
+        </p>
+      )}
+    </div>
+  );
+}

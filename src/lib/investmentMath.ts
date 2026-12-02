@@ -1086,7 +1086,6 @@ export function totalsOf(holdings: Holding[]): PortfolioTotals {
       if (daySince === null || h.dayChange.since < daySince) daySince = h.dayChange.since;
     }
     const unpriced = h.held && h.value === null;
-    if (unpriced) unpricedCount += 1;
     if (h.valueOnly) {
       valueOnlyCount += 1;
       continue;
@@ -1099,6 +1098,7 @@ export function totalsOf(holdings: Holding[]): PortfolioTotals {
       awaitingCasCount += 1;
       continue;
     }
+    if (unpriced) unpricedCount += 1;
     if (h.estimated) {
       estimatedPaise += toPaise(h.estimated.amount);
       estimatedCount += h.estimated.count;
