@@ -103,7 +103,7 @@ interface Statement {
   record: CdslStatementRecord;
   /** Demat closing units per account, from the holdings list. */
   closing: Map<string, bigint>;
-  /** This ISIN's demat rows, in printed order. */
+  /** This ISIN's demat rows by date, then printed order. */
   rows: CdslMovementRecord[];
 }
 
@@ -154,7 +154,7 @@ function estimateFund(
     }
     const rows = (movementsByImport.get(record.importId) ?? [])
       .filter((m) => m.isin === fund.isin && m.accountRef !== FOLIO_SECTION)
-      .sort((a, b) => a.rowOrdinal - b.rowOrdinal);
+      .sort((a, b) => a.date.localeCompare(b.date) || a.rowOrdinal - b.rowOrdinal);
     return { record, closing, rows };
   };
 
@@ -201,10 +201,12 @@ function estimateFund(
   if (pending.some((r) => !COSTED.has(r.kind))) return awaiting('other_movement');
   if (pending.some((r) => r.nav === null || r.navDate === null)) return awaiting('no_nav');
 
-  const folios = [...new Set(fund.ledger.map((t) => t.accountRef))];
+  const unitsByFolio = new Map<string, bigint>();
+  for (const t of fund.ledger) unitsByFolio.set(t.accountRef, (unitsByFolio.get(t.accountRef) ?? 0n) + unitsOf(t.units));
+  const live = [...unitsByFolio].filter(([, u]) => u > TOLERANCE).map(([folio]) => folio);
   const hasDebit = pending.some((r) => r.kind !== 'settlement_credit');
-  if (folios.length > 1 && hasDebit) return awaiting('several_folios');
-  const account = folios.length === 1 ? folios[0] : CDSL_ACCOUNT;
+  if (live.length > 1 && hasDebit) return awaiting('several_folios');
+  const account = live.length === 1 ? live[0] : unitsByFolio.size === 1 ? [...unitsByFolio.keys()][0] : CDSL_ACCOUNT;
 
   return {
     kind: 'rows',

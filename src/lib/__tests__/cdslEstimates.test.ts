@@ -212,6 +212,38 @@ describe('CDSL estimates', () => {
     expect(buys.rows.map((r) => r.accountRef)).toEqual([CDSL_ACCOUNT]);
   });
 
+  it('sells from the one folio still holding units, ignoring a closed one', () => {
+    const ledger = [
+      buy('2026-01-10', 30, 300, 'F0'),
+      { ...buy('2026-02-10', -30, -330, 'F0'), type: 'sell' as const },
+      buy('2026-03-10', 100, 1000, 'F1'),
+    ];
+    const out = cdslEstimates({
+      statements: [statement('nov', '2026-11-01', '2026-11-30')],
+      holdings: [holding('nov', 90)],
+      movements: [move('nov', '2026-11-10', -10, 90)],
+      funds: [fund(ledger)],
+      latestCasEnd: '2026-10-15',
+    });
+    expect(out.awaiting.size).toBe(0);
+    expect(out.rows.map((r) => [r.type, r.accountRef])).toEqual([['sell', 'F1']]);
+  });
+
+  it('reads rows across two demat accounts in date order', () => {
+    const statements = [statement('nov', '2026-11-01', '2026-11-30')];
+    const out = cdslEstimates({
+      statements,
+      holdings: [holding('nov', 105, A, 'acct-1'), holding('nov', 5, A, 'acct-2')],
+      movements: [
+        move('nov', '2026-11-03', 5, 105, { accountRef: 'acct-1', navDate: '2026-11-02' }),
+        move('nov', '2026-11-01', 5, 5, { accountRef: 'acct-2', rowOrdinal: ordinal + 100, navDate: '2026-10-31' }),
+      ],
+      funds: [fund([buy('2026-01-10', 100, 1000)], '2026-10-31')],
+      latestCasEnd: '2026-10-31',
+    });
+    expect(out.rows.map((r) => r.estimated?.creditDate)).toEqual(['2026-11-01', '2026-11-03']);
+  });
+
   it('leaves alone a fund CDSL does not hold in demat', () => {
     const b = base();
     const ledger = [buy('2026-01-10', 40, 400)];
