@@ -7,7 +7,7 @@ import { BrokerMailStatus } from '@/components/investments/BrokerMailStatus';
 import { BalanceRow } from '@/components/investments/ManualHoldingRows';
 import { InvestmentToolbar } from '@/components/investments/InvestmentsLayout';
 import { useInvestmentActions } from '@/components/investments/investmentActions';
-import { DayAmount, ReturnsStrip } from '@/components/investments/HoldingParts';
+import { DayAmount, LoadError, ReturnsStrip } from '@/components/investments/HoldingParts';
 import { HOLDING_NOUN, day, gainTone, percent, plural, rupee, signedRupee, since, xirrPercent } from '@/components/investments/format';
 import { GrowthChart } from '@/components/investments/GrowthChart';
 import { netWorthSeries, seriesOf } from '@/lib/investmentHistory';
@@ -144,7 +144,7 @@ export default function NetWorthPage() {
   const maxBank = bankRows.reduce((m, h) => Math.max(m, h.value ?? 0), 0);
   const movers = topMovers(holdings);
   const dues = useCardDues();
-  const { history, isLoading: historyLoading } = useInvestmentHistory();
+  const { history, isLoading: historyLoading, isError: historyError } = useInvestmentHistory();
   const growth = useMemo(
     () => (history && view ? seriesOf(history, () => true, { date: today, holdings: view.holdings }) : []),
     [history, view, today],
@@ -169,6 +169,11 @@ export default function NetWorthPage() {
   const chartPoints = benchView
     ? (bench.comparison?.points ?? [])
     : withinPeriod(worthView ? (worth?.points ?? []) : growth, prefs.period, today);
+  const chartError = historyError
+    ? 'History could not be loaded. Try again shortly.'
+    : worthView && !benchView && (duesHistory.isError || dues.isError)
+      ? 'Card dues could not be loaded, so net worth over time is not drawn. Try again shortly.'
+      : null;
   const chartLoading = benchView
     ? bench.isLoading || (!bench.comparison && bench.available && !bench.error)
     : historyLoading || (worthView && (duesHistory.isLoading || dues.isLoading || !worth));
@@ -176,7 +181,7 @@ export default function NetWorthPage() {
   const [showIdleCards, setShowIdleCards] = useState(false);
   const chargedCards = dues.cards.filter((d) => d.charged > 0);
   const idleCards = dues.cards.filter((d) => d.charged <= 0);
-  const netWorth = totals ? totals.netWorth - dues.total : null;
+  const netWorth = totals ? totals.netWorth - (dues.isError ? 0 : dues.total) : null;
   const today1D = totals?.dayChange ?? null;
 
   return (
@@ -207,18 +212,7 @@ export default function NetWorthPage() {
       />
 
       {isError ? (
-        <div className="text-center py-16">
-          <p className="font-medium">Could not load your investments</p>
-          <p className="text-sm text-muted-foreground mt-1 max-w-sm mx-auto">
-            Nothing is lost. The holdings could not be read just now.
-          </p>
-          <button
-            onClick={() => refetch()}
-            className="mt-5 inline-flex items-center px-4 py-2 rounded-lg border border-border text-sm font-medium hover:bg-muted/30 transition-colors"
-          >
-            Try again
-          </button>
-        </div>
+        <LoadError onRetry={() => refetch()} />
       ) : isEmpty ? (
         <div className="text-center py-16">
           <Sprout className="w-10 h-10 mx-auto mb-4 text-muted-foreground/30" />
@@ -243,10 +237,14 @@ export default function NetWorthPage() {
                 <p className="mt-1.5 text-2xs text-muted-foreground">
                   investments <span className="amount text-foreground">{rupee(totals.value)}</span>
                   {' · '}bank <span className="amount text-foreground">{rupee(totals.cash)}</span>
-                  {hasCards && (
-                    <>
-                      {' · '}card dues <span className="amount text-foreground">−{rupee(dues.total)}</span>
-                    </>
+                  {dues.isError ? (
+                    <>{' · '}card dues could not be loaded and are not taken off</>
+                  ) : (
+                    hasCards && (
+                      <>
+                        {' · '}card dues <span className="amount text-foreground">−{rupee(dues.total)}</span>
+                      </>
+                    )
                   )}
                 </p>
               </>
@@ -292,6 +290,7 @@ export default function NetWorthPage() {
             <GrowthChart
               points={chartPoints}
               loading={chartLoading}
+              error={chartError}
               controls={{
                 period: prefs.period,
                 onPeriod: prefs.setPeriod,
@@ -401,7 +400,9 @@ export default function NetWorthPage() {
                   </h2>
                   {hasCards && <span className="amount text-sm">{rupee(dues.total)}</span>}
                 </div>
-                {hasCards ? (
+                {dues.isError ? (
+                  <p className="py-3 text-xs text-muted-foreground">Card dues could not be loaded. Try again shortly.</p>
+                ) : hasCards ? (
                   <>
                     {[...chargedCards, ...(showIdleCards ? idleCards : [])].map((d) => (
                       <CardRow key={`${d.card.bankName}|${d.card.accountLast4}`} due={d} />

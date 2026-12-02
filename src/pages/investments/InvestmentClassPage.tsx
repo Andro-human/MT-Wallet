@@ -5,7 +5,7 @@ import { format } from 'date-fns';
 import { Plus } from 'lucide-react';
 import { BalanceRow, FdRow } from '@/components/investments/ManualHoldingRows';
 import { useInvestmentActions } from '@/components/investments/investmentActions';
-import { BackLink, HoldingRow, ReturnsStrip, Stat, statFigure } from '@/components/investments/HoldingParts';
+import { BackLink, HoldingRow, LoadError, ReturnsStrip, Stat, statFigure } from '@/components/investments/HoldingParts';
 import { HOLDING_NOUN, PRICED, day, plural, rupee } from '@/components/investments/format';
 import {
   useCdslCheck,
@@ -67,12 +67,12 @@ export default function InvestmentClassPage() {
   const { classSlug } = useParams();
   const navigate = useNavigate();
   const actions = useInvestmentActions();
-  const { view, isLoading } = useInvestments();
+  const { view, isLoading, isError, refetch } = useInvestments();
   const [showClosed, setShowClosed] = useState(false);
   const today = format(new Date(), 'yyyy-MM-dd');
 
   const c = view?.classes.find((x) => x.slug === classSlug);
-  const { history, isLoading: historyLoading } = useInvestmentHistory();
+  const { history, isLoading: historyLoading, isError: historyError } = useInvestmentHistory();
   const prefs = useChartPrefs();
   const members = useMemo(() => new Set(c?.holdings.map((h) => h.assetId) ?? []), [c]);
   const growth = useMemo(
@@ -97,6 +97,14 @@ export default function InvestmentClassPage() {
           <Skeleton key={i} className="h-16 rounded bg-muted/20" />
         ))}
       </div>
+    );
+  }
+  if (isError) {
+    return (
+      <>
+        <BackLink to="/net-worth" label="Net worth" />
+        <LoadError onRetry={() => refetch()} />
+      </>
     );
   }
   if (!c) {
@@ -172,6 +180,7 @@ export default function InvestmentClassPage() {
         <GrowthChart
           points={benchView ? (bench.comparison?.points ?? []) : withinPeriod(growth, prefs.period, today)}
           loading={benchView ? bench.isLoading || (!bench.comparison && !bench.error) : historyLoading}
+          error={historyError ? 'History could not be loaded. Try again shortly.' : null}
           controls={{
             period: prefs.period,
             onPeriod: prefs.setPeriod,

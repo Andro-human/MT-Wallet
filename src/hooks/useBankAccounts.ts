@@ -44,9 +44,12 @@ interface BankSummaryRow {
   txn_count: number;
 }
 
-/** Newest first. Empty rather than failing, so the page still loads without the column. */
+const PAGE_SIZE = 1000;
+
+/** Newest first. */
 async function fetchStatedBalances(userId: string): Promise<SmsBalanceRow[]> {
-  try {
+  const all: SmsBalanceRow[] = [];
+  for (let from = 0; ; from += PAGE_SIZE) {
     // available_balance is newer than the generated Supabase types.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { data, error } = await (supabase as any)
@@ -55,27 +58,25 @@ async function fetchStatedBalances(userId: string): Promise<SmsBalanceRow[]> {
       .eq('user_id', userId)
       .not('available_balance', 'is', null)
       .order('transacted_at', { ascending: false })
-      .limit(1000);
-    return error ? [] : ((data ?? []) as SmsBalanceRow[]);
-  } catch {
-    return [];
+      .order('id', { ascending: true })
+      .range(from, from + PAGE_SIZE - 1);
+    if (error) throw error;
+    all.push(...((data ?? []) as SmsBalanceRow[]));
+    if (!data || data.length < PAGE_SIZE) return all;
   }
 }
 
-/** Accounts marked as credit cards. Empty rather than failing, so the page still loads without the table. */
+/** Accounts marked as credit cards. */
 async function fetchCardMarks(userId: string): Promise<{ bank_name: string; account_last4: string }[]> {
-  try {
-    // bank_account_kinds is newer than the generated Supabase types.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { data, error } = await (supabase as any)
-      .from('bank_account_kinds')
-      .select('bank_name, account_last4')
-      .eq('user_id', userId)
-      .eq('kind', 'credit_card');
-    return error ? [] : (data ?? []);
-  } catch {
-    return [];
-  }
+  // bank_account_kinds is newer than the generated Supabase types.
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (supabase as any)
+    .from('bank_account_kinds')
+    .select('bank_name, account_last4')
+    .eq('user_id', userId)
+    .eq('kind', 'credit_card');
+  if (error) throw error;
+  return data ?? [];
 }
 
 async function fetchBankSummaryRows(userId: string): Promise<BankSummaryRow[]> {

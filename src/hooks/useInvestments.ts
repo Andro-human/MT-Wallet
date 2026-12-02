@@ -169,33 +169,29 @@ const smsObservation = (assetId: string, sms: SmsBalance): ObservationRow => ({
   created_at: sms.at,
 });
 
-/** Newest first. Empty rather than failing, so the page still loads if the column is missing. */
-async function fetchSmsBalances(userId: string): Promise<SmsBalanceRow[]> {
-  try {
-    const { data, error } = await db
+/** Newest first. */
+function fetchSmsBalances(userId: string): Promise<SmsBalanceRow[]> {
+  return fetchAll<SmsBalanceRow>(() =>
+    db
       .from('transactions')
       .select('id, transacted_at, account_last4, bank_name, available_balance')
       .eq('user_id', userId)
       .not('available_balance', 'is', null)
       .order('transacted_at', { ascending: false })
-      .limit(500);
-    return error ? [] : ((data ?? []) as SmsBalanceRow[]);
-  } catch {
-    return [];
-  }
+      .order('id', { ascending: true }),
+  );
 }
 
-/** The Bank Accounts page's merges; empty rather than failing. */
-async function fetchAccountAliases(userId: string): Promise<AccountAlias[]> {
-  try {
-    const { data, error } = await db
+/** The Bank Accounts page's merges. */
+function fetchAccountAliases(userId: string): Promise<AccountAlias[]> {
+  return fetchAll<AccountAlias>(() =>
+    db
       .from('bank_account_aliases')
       .select('source_bank_name, source_account_last4, target_bank_name, target_account_last4')
-      .eq('user_id', userId);
-    return error ? [] : ((data ?? []) as AccountAlias[]);
-  } catch {
-    return [];
-  }
+      .eq('user_id', userId)
+      .order('source_bank_name', { ascending: true })
+      .order('source_account_last4', { ascending: true }),
+  );
 }
 
 export interface FundHolding extends Holding {

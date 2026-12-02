@@ -216,6 +216,7 @@ export function GrowthChart({
   note,
   benchmarkLabel = 'benchmark',
   summary,
+  error,
 }: {
   points: ChartPoint[];
   loading: boolean;
@@ -224,6 +225,8 @@ export function GrowthChart({
   benchmarkLabel?: string;
   /** Replaces the period summary line. */
   summary?: React.ReactNode;
+  /** Shown in place of the chart. */
+  error?: string | null;
 }) {
   const wide = useWide();
   const syncId = useId();
@@ -329,7 +332,9 @@ export function GrowthChart({
         )
       )}
 
-      {loading ? (
+      {error ? (
+        <p className="h-[160px] flex items-center justify-center text-xs text-muted-foreground">{error}</p>
+      ) : loading ? (
         <Skeleton className="h-[160px] rounded bg-muted/20" />
       ) : points.length < 2 ? (
         <p className="h-[160px] flex items-center justify-center text-xs text-muted-foreground">Not enough history yet</p>

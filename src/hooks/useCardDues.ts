@@ -33,9 +33,10 @@ export function useCardDues(): {
   total: number;
   monthStart: string;
   isLoading: boolean;
+  isError: boolean;
 } {
   const { user } = useAuth();
-  const { data: accounts = [], isLoading: accountsLoading } = useBankAccounts();
+  const { data: accounts = [], isLoading: accountsLoading, isError: accountsError } = useBankAccounts();
   const ctx = useFinanceContext();
   const monthStart = istMonthStart();
   const cards = useMemo(() => accounts.filter((a) => a.isCard), [accounts]);
@@ -47,10 +48,11 @@ export function useCardDues(): {
   });
 
   return useMemo(() => {
-    const isLoading = accountsLoading || (cards.length > 0 && (txns.isLoading || !ctx.isReady));
-    if (isLoading || cards.length === 0) return { cards: [], total: 0, monthStart, isLoading };
-    return { ...cardDues(cards, txns.data ?? [], ctx), monthStart, isLoading };
-  }, [accountsLoading, cards, txns.isLoading, txns.data, ctx, monthStart]);
+    const isError = accountsError || txns.isError;
+    const isLoading = !isError && (accountsLoading || (cards.length > 0 && (txns.isLoading || !ctx.isReady)));
+    if (isError || isLoading || cards.length === 0) return { cards: [], total: 0, monthStart, isLoading, isError };
+    return { ...cardDues(cards, txns.data ?? [], ctx), monthStart, isLoading, isError };
+  }, [accountsError, accountsLoading, cards, txns.isError, txns.isLoading, txns.data, ctx, monthStart]);
 }
 
 /** Card dues for every IST month from `fromMonth` (yyyy-MM), loaded only while `enabled`. */
@@ -58,9 +60,10 @@ export function useCardDuesHistory(fromMonth: string | null, enabled: boolean): 
   byMonth: Map<string, number> | null;
   hasCards: boolean;
   isLoading: boolean;
+  isError: boolean;
 } {
   const { user } = useAuth();
-  const { data: accounts = [], isLoading: accountsLoading } = useBankAccounts();
+  const { data: accounts = [], isLoading: accountsLoading, isError: accountsError } = useBankAccounts();
   const ctx = useFinanceContext();
   const cards = useMemo(() => accounts.filter((a) => a.isCard), [accounts]);
   const from = fromMonth ? `${fromMonth}-01T00:00:00+05:30` : null;
@@ -72,9 +75,10 @@ export function useCardDuesHistory(fromMonth: string | null, enabled: boolean): 
   });
 
   return useMemo(() => {
-    const isLoading = accountsLoading || (cards.length > 0 && enabled && (txns.isLoading || !ctx.isReady));
-    if (isLoading) return { byMonth: null, hasCards: cards.length > 0, isLoading };
-    if (cards.length === 0) return { byMonth: new Map(), hasCards: false, isLoading };
-    return { byMonth: cardDuesByMonth(cards, txns.data ?? [], ctx), hasCards: true, isLoading };
-  }, [accountsLoading, cards, enabled, txns.isLoading, txns.data, ctx]);
+    const isError = accountsError || txns.isError;
+    const isLoading = !isError && (accountsLoading || (cards.length > 0 && enabled && (txns.isLoading || !ctx.isReady)));
+    if (isError || isLoading) return { byMonth: null, hasCards: cards.length > 0, isLoading, isError };
+    if (cards.length === 0) return { byMonth: new Map(), hasCards: false, isLoading, isError };
+    return { byMonth: cardDuesByMonth(cards, txns.data ?? [], ctx), hasCards: true, isLoading, isError };
+  }, [accountsError, accountsLoading, cards, enabled, txns.isError, txns.isLoading, txns.data, ctx]);
 }

@@ -341,3 +341,21 @@ export function BackLink({ to, label }: { to: string; label: string }) {
     </Link>
   );
 }
+
+/** The investments query failed: says so and offers a retry, rather than an empty page. */
+export function LoadError({ onRetry }: { onRetry: () => void }) {
+  return (
+    <div className="text-center py-16">
+      <p className="font-medium">Could not load your investments</p>
+      <p className="text-sm text-muted-foreground mt-1 max-w-sm mx-auto">
+        Nothing is lost. The holdings could not be read just now.
+      </p>
+      <button
+        onClick={onRetry}
+        className="mt-5 inline-flex items-center px-4 py-2 rounded-lg border border-border text-sm font-medium hover:bg-muted/30 transition-colors"
+      >
+        Try again
+      </button>
+    </div>
+  );
+}
