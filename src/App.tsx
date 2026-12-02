@@ -101,6 +101,12 @@ function ScrollManager() {
   return null;
 }
 
+/** Investments moved to /net-worth; old links and bookmarks keep working. */
+function OldNetWorthPath() {
+  const { pathname, search } = useLocation();
+  return <Navigate to={`${pathname.replace(/^\/investments/, '/net-worth')}${search}`} replace />;
+}
+
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <BrowserRouter
@@ -215,7 +221,8 @@ const App = () => (
               </ProtectedRoute>
             } />
 
-            <Route path="/investments" element={
+            <Route path="/investments/*" element={<OldNetWorthPath />} />
+            <Route path="/net-worth" element={
               <ProtectedRoute>
                 <InvestmentsLayout />
               </ProtectedRoute>

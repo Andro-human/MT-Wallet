@@ -138,7 +138,7 @@ function at(path: string) {
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={[path]}>
         <Routes>
-          <Route path="/investments" element={<InvestmentsLayout />}>
+          <Route path="/net-worth" element={<InvestmentsLayout />}>
             <Route index element={<NetWorthPage />} />
             <Route path=":classSlug" element={<InvestmentClassPage />} />
             <Route path=":classSlug/:assetId" element={<InvestmentAssetPage />} />
@@ -151,20 +151,20 @@ function at(path: string) {
 
 describe('net worth page', () => {
   it('leads with net worth, then links each class to its own page and lists bank accounts', () => {
-    at('/investments');
+    at('/net-worth');
     expect(screen.getByRole('heading', { name: 'Net worth' })).toBeInTheDocument();
     expect(view.totals.netWorth).toBe(view.totals.value + 50000);
     expect(screen.getByText(rupee(view.totals.netWorth))).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Mutual funds/ })).toHaveAttribute('href', '/investments/mutual-funds');
+    expect(screen.getByRole('link', { name: /Mutual funds/ })).toHaveAttribute('href', '/net-worth/mutual-funds');
     expect(screen.getByText('Example Bank')).toBeInTheDocument();
     expect(screen.queryByText(/realised/i)).not.toBeInTheDocument();
   });
 
   it("shows today's move and links the top gainer to its instrument page", () => {
-    at('/investments');
+    at('/net-worth');
     expect(screen.getByRole('heading', { name: 'Today' })).toBeInTheDocument();
     expect(view.totals.dayChange?.amount).toBe(300 * 5);
-    expect(screen.getByRole('link', { name: /Example Index Fund/ })).toHaveAttribute('href', '/investments/mutual-funds/fund-a');
+    expect(screen.getByRole('link', { name: /Example Index Fund/ })).toHaveAttribute('href', '/net-worth/mutual-funds/fund-a');
     expect(screen.getByText('None since the last prices')).toBeInTheDocument();
   });
 });
@@ -186,7 +186,7 @@ describe('liabilities', () => {
     };
     dues.current = { cards: [{ card: cardAccount, charged: 2000, count: 3 }], total: 2000, monthStart: '', isLoading: false };
     try {
-      at('/investments');
+      at('/net-worth');
       expect(screen.getByText(rupee(view.totals.netWorth - 2000))).toBeInTheDocument();
       expect(screen.getByRole('link', { name: /Example Card/ })).toHaveAttribute(
         'href',
@@ -199,28 +199,28 @@ describe('liabilities', () => {
   });
 
   it('points to the Bank Accounts page when no card is marked', () => {
-    at('/investments');
+    at('/net-worth');
     expect(screen.getByRole('link', { name: 'Bank Accounts' })).toHaveAttribute('href', '/bank-accounts');
   });
 });
 
 describe('class page', () => {
   it("lists the class's holdings, each linking to its instrument page", () => {
-    at('/investments/mutual-funds');
+    at('/net-worth/mutual-funds');
     expect(screen.getByRole('heading', { name: 'Mutual funds' })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Example Index Fund/ })).toHaveAttribute('href', '/investments/mutual-funds/fund-a');
-    expect(screen.getByRole('link', { name: /Net worth/ })).toHaveAttribute('href', '/investments');
+    expect(screen.getByRole('link', { name: /Example Index Fund/ })).toHaveAttribute('href', '/net-worth/mutual-funds/fund-a');
+    expect(screen.getByRole('link', { name: /← Net worth/ })).toHaveAttribute('href', '/net-worth');
   });
 
   it('says so for a class the owner does not hold', () => {
-    at('/investments/not-a-class');
+    at('/net-worth/not-a-class');
     expect(screen.getByText('Nothing here')).toBeInTheDocument();
   });
 });
 
 describe('instrument page', () => {
   it('shows the returns strip and pages through transactions 25 at a time', () => {
-    at('/investments/mutual-funds/fund-a');
+    at('/net-worth/mutual-funds/fund-a');
     expect(screen.getByRole('heading', { name: 'Example Index Fund' })).toBeInTheDocument();
     expect(screen.getByText('Invested value')).toBeInTheDocument();
     expect(screen.getByText('1–25 of 30')).toBeInTheDocument();
@@ -242,7 +242,7 @@ describe('instrument page', () => {
       isError: false,
     };
     try {
-      at('/investments/mutual-funds/fund-a');
+      at('/net-worth/mutual-funds/fund-a');
       expect(screen.getByRole('region', { name: /Current value against invested value/ })).toBeInTheDocument();
       expect(screen.getByText(/drawn at its invested value/)).toBeInTheDocument();
     } finally {
@@ -251,8 +251,8 @@ describe('instrument page', () => {
   });
 
   it('says so for an asset id that does not exist', () => {
-    at('/investments/mutual-funds/missing');
+    at('/net-worth/mutual-funds/missing');
     expect(screen.getByText('Nothing here')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /Mutual funds/ })).toHaveAttribute('href', '/investments/mutual-funds');
+    expect(screen.getByRole('link', { name: /Mutual funds/ })).toHaveAttribute('href', '/net-worth/mutual-funds');
   });
 });
