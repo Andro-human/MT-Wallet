@@ -7,6 +7,7 @@ import { useFinanceContext } from './useFinanceData';
 import { cardDues, cardDuesByMonth, istMonthStart, type CardDue, type CardTxn } from '@/lib/cardDues';
 
 const PAGE_SIZE = 1000;
+const NO_ACCOUNTS: BankAccountInfo[] = [];
 
 async function fetchMonthTxns(userId: string, from: string): Promise<CardTxn[]> {
   const all: CardTxn[] = [];
@@ -27,15 +28,39 @@ async function fetchMonthTxns(userId: string, from: string): Promise<CardTxn[]> 
   return all;
 }
 
+/** useBankAccounts reads card marks best-effort, so dues check them strictly: a failed read must not look like no cards. */
+function useCardMarksReadable() {
+  const { user } = useAuth();
+  return useQuery({
+    queryKey: ['card-marks-readable', user?.id],
+    queryFn: async () => {
+      // bank_account_kinds is newer than the generated Supabase types.
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
+      const { error } = await (supabase as any)
+        .from('bank_account_kinds')
+        .select('bank_name', { count: 'exact', head: true })
+        .eq('user_id', user!.id);
+      if (error) throw error;
+      return true;
+    },
+    enabled: !!user,
+  });
+}
+
 /** Cards marked on the Bank Accounts page, each with this IST month's counted spend. */
 export function useCardDues(): {
   cards: CardDue<BankAccountInfo>[];
   total: number;
   monthStart: string;
   isLoading: boolean;
+  isError: boolean;
 } {
   const { user } = useAuth();
-  const { data: accounts = [], isLoading: accountsLoading } = useBankAccounts();
+  const bankAccounts = useBankAccounts();
+  const accounts = bankAccounts.data ?? NO_ACCOUNTS;
+  const accountsLoading = bankAccounts.isLoading;
+  const marks = useCardMarksReadable();
+  const accountsError = (bankAccounts.isError && !bankAccounts.data) || (marks.isError && !marks.data);
   const ctx = useFinanceContext();
   const monthStart = istMonthStart();
   const cards = useMemo(() => accounts.filter((a) => a.isCard), [accounts]);
@@ -47,10 +72,11 @@ export function useCardDues(): {
   });
 
   return useMemo(() => {
-    const isLoading = accountsLoading || (cards.length > 0 && (txns.isLoading || !ctx.isReady));
-    if (isLoading || cards.length === 0) return { cards: [], total: 0, monthStart, isLoading };
-    return { ...cardDues(cards, txns.data ?? [], ctx), monthStart, isLoading };
-  }, [accountsLoading, cards, txns.isLoading, txns.data, ctx, monthStart]);
+    const isError = accountsError || (txns.isError && !txns.data);
+    const isLoading = !isError && (accountsLoading || (cards.length > 0 && (txns.isLoading || !ctx.isReady)));
+    if (isError || isLoading || cards.length === 0) return { cards: [], total: 0, monthStart, isLoading, isError };
+    return { ...cardDues(cards, txns.data ?? [], ctx), monthStart, isLoading, isError };
+  }, [accountsError, accountsLoading, cards, txns.isError, txns.isLoading, txns.data, ctx, monthStart]);
 }
 
 /** Card dues for every IST month from `fromMonth` (yyyy-MM), loaded only while `enabled`. */
@@ -58,9 +84,14 @@ export function useCardDuesHistory(fromMonth: string | null, enabled: boolean): 
   byMonth: Map<string, number> | null;
   hasCards: boolean;
   isLoading: boolean;
+  isError: boolean;
 } {
   const { user } = useAuth();
-  const { data: accounts = [], isLoading: accountsLoading } = useBankAccounts();
+  const bankAccounts = useBankAccounts();
+  const accounts = bankAccounts.data ?? NO_ACCOUNTS;
+  const accountsLoading = bankAccounts.isLoading;
+  const marks = useCardMarksReadable();
+  const accountsError = (bankAccounts.isError && !bankAccounts.data) || (marks.isError && !marks.data);
   const ctx = useFinanceContext();
   const cards = useMemo(() => accounts.filter((a) => a.isCard), [accounts]);
   const from = fromMonth ? `${fromMonth}-01T00:00:00+05:30` : null;
@@ -72,9 +103,10 @@ export function useCardDuesHistory(fromMonth: string | null, enabled: boolean): 
   });
 
   return useMemo(() => {
-    const isLoading = accountsLoading || (cards.length > 0 && enabled && (txns.isLoading || !ctx.isReady));
-    if (isLoading) return { byMonth: null, hasCards: cards.length > 0, isLoading };
-    if (cards.length === 0) return { byMonth: new Map(), hasCards: false, isLoading };
-    return { byMonth: cardDuesByMonth(cards, txns.data ?? [], ctx), hasCards: true, isLoading };
-  }, [accountsLoading, cards, enabled, txns.isLoading, txns.data, ctx]);
+    const isError = accountsError || (txns.isError && !txns.data);
+    const isLoading = !isError && (accountsLoading || (cards.length > 0 && enabled && (txns.isLoading || !ctx.isReady)));
+    if (isError || isLoading) return { byMonth: null, hasCards: cards.length > 0, isLoading, isError };
+    if (cards.length === 0) return { byMonth: new Map(), hasCards: false, isLoading, isError };
+    return { byMonth: cardDuesByMonth(cards, txns.data ?? [], ctx), hasCards: true, isLoading, isError };
+  }, [accountsError, accountsLoading, cards, enabled, txns.isError, txns.isLoading, txns.data, ctx]);
 }

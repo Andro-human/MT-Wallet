@@ -11,7 +11,7 @@ import {
 } from '@/lib/benchmarkMath';
 import { withinPeriod, type BenchmarkChoice, type ChartPeriod } from '@/lib/chartPeriod';
 import { benchmarkFor } from '@/lib/fundVerdict';
-import { counts, pointOf } from '@/lib/investmentHistory';
+import { counts, leftOutToday, pointOf, unpricedOf } from '@/lib/investmentHistory';
 import type { Holding } from '@/lib/investmentMath';
 import { useBenchmarkPrices, useFundPerformance, useInvestmentHistory, useInvestments, type FundHolding } from './useInvestments';
 
@@ -75,12 +75,13 @@ export function useBenchmarkComparison(
   const today = format(new Date(), 'yyyy-MM-dd');
 
   const byId = useMemo(() => new Map((view?.holdings ?? []).map((h) => [h.assetId, h])), [view]);
+  const leftOut = useMemo(() => leftOutToday(view?.holdings ?? []), [view]);
   const scoped = useMemo(
     () => (h: Holding) => {
       const fh = byId.get(h.assetId);
-      return !!fh && select(fh) && counts(h);
+      return !!fh && select(fh) && counts(h) && !leftOut.has(h.assetId);
     },
-    [byId, select],
+    [byId, select, leftOut],
   );
 
   /** Undefined while the holding's fund data is still loading. */
@@ -132,7 +133,7 @@ export function useBenchmarkComparison(
         holdings: m.holdings,
         estimated: m.estimated,
       })),
-      { date: today, holdings: view.holdings as Holding[] },
+      { date: today, holdings: view.holdings as Holding[], estimated: unpricedOf(view.holdings) },
     ];
     const start = all.findIndex((s) => pointOf(s.date, s.holdings, scoped, s.estimated).value !== 0);
     if (start < 0) return null;

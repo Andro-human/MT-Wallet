@@ -142,7 +142,7 @@ export function BalanceDialog({ open, onOpenChange, kind, target, bankAssets }: 
                 <button
                   type="button"
                   onClick={() => setCreating(true)}
-                  className="text-[10px] font-mono uppercase tracking-wider text-primary/70 hover:text-primary transition-colors"
+                  className="text-[10px] font-mono uppercase tracking-wider text-primary hover:underline underline-offset-4 transition-colors"
                 >
                   Add an account
                 </button>

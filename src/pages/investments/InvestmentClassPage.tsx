@@ -5,7 +5,7 @@ import { format } from 'date-fns';
 import { Plus } from 'lucide-react';
 import { BalanceRow, FdRow } from '@/components/investments/ManualHoldingRows';
 import { useInvestmentActions } from '@/components/investments/investmentActions';
-import { BackLink, HoldingRow, ReturnsStrip, Stat, statFigure } from '@/components/investments/HoldingParts';
+import { BackLink, HoldingRow, LoadError, ReturnsStrip, Stat, statFigure } from '@/components/investments/HoldingParts';
 import { HOLDING_NOUN, PRICED, day, plural, rupee } from '@/components/investments/format';
 import {
   useCdslCheck,
@@ -15,7 +15,7 @@ import {
   type AssetClassView,
   type FundHolding,
 } from '@/hooks/useInvestments';
-import { CdslClassNotice, CdslTotalsNote } from '@/components/investments/CdslNotice';
+import { CdslClassNotice, TotalsNotes } from '@/components/investments/CdslNotice';
 import { useBenchmarkComparison } from '@/hooks/useBenchmarkComparison';
 import { BenchmarkPicker, BenchmarkSummary } from '@/components/investments/BenchmarkSummary';
 import { FundPerformanceSection } from '@/components/investments/FundPerformance';
@@ -67,12 +67,12 @@ export default function InvestmentClassPage() {
   const { classSlug } = useParams();
   const navigate = useNavigate();
   const actions = useInvestmentActions();
-  const { view, isLoading } = useInvestments();
+  const { view, isLoading, isError, refetch } = useInvestments();
   const [showClosed, setShowClosed] = useState(false);
   const today = format(new Date(), 'yyyy-MM-dd');
 
   const c = view?.classes.find((x) => x.slug === classSlug);
-  const { history, isLoading: historyLoading } = useInvestmentHistory();
+  const { history, isLoading: historyLoading, isError: historyError } = useInvestmentHistory();
   const prefs = useChartPrefs();
   const members = useMemo(() => new Set(c?.holdings.map((h) => h.assetId) ?? []), [c]);
   const growth = useMemo(
@@ -97,6 +97,14 @@ export default function InvestmentClassPage() {
           <Skeleton key={i} className="h-16 rounded bg-muted/20" />
         ))}
       </div>
+    );
+  }
+  if (isError && !view) {
+    return (
+      <>
+        <BackLink to="/net-worth" label="Net worth" />
+        <LoadError onRetry={() => refetch()} />
+      </>
     );
   }
   if (!c) {
@@ -165,13 +173,14 @@ export default function InvestmentClassPage() {
       <p className="mb-6 text-2xs text-muted-foreground">
         <ClassNote c={c} />
       </p>
-      {c.key === 'mutual_fund' && <CdslTotalsNote totals={t} className="-mt-4 mb-6 space-y-1 text-2xs text-muted-foreground" />}
+      <TotalsNotes totals={t} className="-mt-4 mb-6 space-y-1 text-2xs text-muted-foreground" />
       {c.key === 'mutual_fund' && <CdslClassNotice check={cdsl.check} />}
 
       {c.key !== 'bank' && (
         <GrowthChart
           points={benchView ? (bench.comparison?.points ?? []) : withinPeriod(growth, prefs.period, today)}
           loading={benchView ? bench.isLoading || (!bench.comparison && !bench.error) : historyLoading}
+          error={historyError && !history ? 'History could not be loaded. Try again shortly.' : null}
           controls={{
             period: prefs.period,
             onPeriod: prefs.setPeriod,
@@ -186,6 +195,7 @@ export default function InvestmentClassPage() {
             isDefault: prefs.isDefault(false),
             onMakeDefault: () => prefs.saveDefault(false),
             saving: prefs.saving,
+            saveFailed: !!prefs.saveError,
             picker: benchView ? <BenchmarkPicker value={prefs.benchmark} onChange={prefs.setBenchmark} /> : undefined,
           }}
           benchmarkLabel={bench.comparison?.label}
@@ -200,7 +210,7 @@ export default function InvestmentClassPage() {
             benchView
               ? undefined
               : leftOutCount(c.holdings, () => true) > 0
-                ? `${plural(leftOutCount(c.holdings, () => true), noun.held)} with incomplete history or a balance alone left out of both lines.`
+                ? `${plural(leftOutCount(c.holdings, () => true), noun.held)} with incomplete history, a balance alone or waiting for a CAS left out of both lines.`
                 : undefined
           }
         />
@@ -234,7 +244,7 @@ export default function InvestmentClassPage() {
         {closed.length > 0 && (
           <button
             onClick={() => setShowClosed((v) => !v)}
-            className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary/70 hover:text-primary transition-colors"
+            className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary hover:underline underline-offset-4 transition-colors"
           >
             {showClosed ? 'Hide' : 'Show'} {plural(closed.length, noun.closed)}
           </button>

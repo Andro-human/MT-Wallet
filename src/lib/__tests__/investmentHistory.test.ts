@@ -126,6 +126,56 @@ describe('portfolio history', () => {
     expect(seriesOf(history, all, null)).toEqual([{ date: '2026-01-31', value: 1000, invested: 1000, estimated: false }]);
     expect(leftOutCount(history[0].holdings, all)).toBe(1);
   });
+
+  it('leaves a holding out of every month when it is left out today', () => {
+    const assets = [
+      { id: 'a', assetClass: 'mutual_fund' },
+      { id: 'b', assetClass: 'mutual_fund' },
+    ];
+    const transactions = [txn('a', '2026-01-10', 'buy', 10, 1000), txn('b', '2026-01-10', 'buy', 10, 1000)];
+    const history = portfolioHistory({
+      assets,
+      transactions,
+      observations: [],
+      monthPrices: [mp('a', '2026-01', 100), mp('b', '2026-01', 150)],
+      fx: [],
+      lastMonth: '2026-01',
+    });
+    const today = computePortfolio({
+      assets,
+      transactions,
+      prices: [
+        { assetId: 'a', date: '2026-02-02', price: 100 },
+        { assetId: 'b', date: '2026-02-02', price: 150 },
+      ],
+      asOf: '2026-02-02',
+      awaitingCas: new Map([['b', { reason: 'no_nav' as const, casUnits: 10, casAsOf: '2026-01-10', cdslUnits: 12, cdslAsOf: '2026-01-31' }]]),
+    });
+    expect(seriesOf(history, all, { date: '2026-02-02', holdings: today.holdings }).map((p) => [p.value, p.invested])).toEqual([
+      [1000, 1000],
+      [1000, 1000],
+    ]);
+    const worth = netWorthSeries(history, { date: '2026-02-02', holdings: today.holdings, dues: 0 }, new Map());
+    expect(worth.points.map((p) => p.breakdown?.returns)).toEqual([0, 0]);
+    expect(worth.points.map((p) => p.value)).toEqual([2500, 2800]);
+  });
+});
+
+describe('unpriced today', () => {
+  it('draws a holding with no price today at invested, as its month-ends were', () => {
+    const assets = [
+      { id: 'a', assetClass: 'mutual_fund' },
+      { id: 'b', assetClass: 'mutual_fund' },
+    ];
+    const transactions = [txn('a', '2026-01-10', 'buy', 10, 1000), txn('b', '2026-01-10', 'buy', 10, 1000)];
+    const history = portfolioHistory({ assets, transactions, observations: [], monthPrices: [mp('a', '2026-01', 100)], fx: [], lastMonth: '2026-01' });
+    const today = computePortfolio({ assets, transactions, prices: [{ assetId: 'a', date: '2026-02-02', price: 100 }], asOf: '2026-02-02' });
+    expect(seriesOf(history, all, { date: '2026-02-02', holdings: today.holdings }).map((p) => [p.value, p.invested, p.estimated])).toEqual([
+      [2000, 2000, true],
+      [2000, 2000, true],
+    ]);
+    expect(netWorthSeries(history, { date: '2026-02-02', holdings: today.holdings, dues: 0 }, new Map()).points.map((p) => p.value)).toEqual([2000, 2000]);
+  });
 });
 
 describe('net worth history', () => {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { format } from 'date-fns';
 import {
   useCommitStatementImport,
@@ -80,8 +80,11 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [commitRefusals, setCommitRefusals] = useState<ImportRefusal[]>([]);
+  /** Bumped on close, so a reply that lands after it is dropped. */
+  const session = useRef(0);
 
   const close = () => {
+    session.current += 1;
     setFile(null);
     setPassword('');
     setPreview(null);
@@ -102,16 +105,19 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
 
   const runPreview = async () => {
     if (!file) return;
+    const started = session.current;
     setFailure(null);
     try {
-      setPreview(await previewImport.mutateAsync({ file, password }));
+      const result = await previewImport.mutateAsync({ file, password });
+      if (session.current === started) setPreview(result);
     } catch (e) {
-      setFailure(describe(e));
+      if (session.current === started) setFailure(describe(e));
     }
   };
 
   const runCommit = async () => {
     if (!file || !preview || refused) return;
+    const started = session.current;
     setFailure(null);
     try {
       const result = await commitImport.mutateAsync({ file, password });
@@ -128,8 +134,9 @@ export function ImportStatementDialog({ open, onOpenChange }: Props) {
             .filter(Boolean)
             .join(' ') || undefined,
       });
-      close();
+      if (session.current === started) close();
     } catch (e) {
+      if (session.current !== started) return;
       if (e instanceof StatementImportError && e.refusals.length > 0) {
         setCommitRefusals(e.refusals);
       } else {

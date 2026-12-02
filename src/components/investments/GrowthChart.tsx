@@ -203,6 +203,7 @@ export interface ChartControlsProps {
   isDefault: boolean;
   onMakeDefault: () => void;
   saving: boolean;
+  saveFailed?: boolean;
   /** Shown beside the period chips. */
   picker?: React.ReactNode;
 }
@@ -216,6 +217,7 @@ export function GrowthChart({
   note,
   benchmarkLabel = 'benchmark',
   summary,
+  error,
 }: {
   points: ChartPoint[];
   loading: boolean;
@@ -224,6 +226,8 @@ export function GrowthChart({
   benchmarkLabel?: string;
   /** Replaces the period summary line. */
   summary?: React.ReactNode;
+  /** Shown in place of the chart. */
+  error?: string | null;
 }) {
   const wide = useWide();
   const syncId = useId();
@@ -329,7 +333,9 @@ export function GrowthChart({
         )
       )}
 
-      {loading ? (
+      {error ? (
+        <p className="h-[160px] flex items-center justify-center text-xs text-muted-foreground">{error}</p>
+      ) : loading ? (
         <Skeleton className="h-[160px] rounded bg-muted/20" />
       ) : points.length < 2 ? (
         <p className="h-[160px] flex items-center justify-center text-xs text-muted-foreground">Not enough history yet</p>
@@ -507,9 +513,9 @@ export function GrowthChart({
           <button
             onClick={controls.onMakeDefault}
             disabled={controls.saving}
-            className="text-2xs font-mono uppercase tracking-wider text-primary/80 hover:text-primary transition-colors disabled:opacity-60"
+            className="text-2xs font-mono uppercase tracking-wider text-primary hover:underline underline-offset-4 transition-colors disabled:opacity-60"
           >
-            {controls.saving ? 'Saving…' : 'Make default'}
+            {controls.saving ? 'Saving…' : controls.saveFailed ? 'Not saved · retry' : 'Make default'}
           </button>
         )}
       </div>

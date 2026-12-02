@@ -91,6 +91,33 @@ describe('benchmark comparison', () => {
     expect(out.points[1].invested).toBeCloseTo((1200 / 105 + 1) * 110, 1);
   });
 
+  it('leaves a holding out of every snapshot when it is left out today', () => {
+    const txns = [txn('a', '2026-01-05', 'buy', 10, 1000), txn('b', '2026-01-05', 'buy', 10, 1000)];
+    const past = snap('2026-01-31', txns, { a: 105, b: 300 });
+    const today = {
+      date: '2026-02-28',
+      holdings: computePortfolio({
+        assets: [
+          { id: 'a', assetClass: 'mutual_fund' },
+          { id: 'b', assetClass: 'mutual_fund' },
+        ],
+        transactions: txns,
+        prices: [
+          { assetId: 'a', date: '2026-02-28', price: 110 },
+          { assetId: 'b', date: '2026-02-28', price: 300 },
+        ],
+        asOf: '2026-02-28',
+        awaitingCas: new Map([['b', { reason: 'no_nav' as const, casUnits: 10, casAsOf: '2026-01-05', cdslUnits: 12, cdslAsOf: '2026-02-28' }]]),
+      }).holdings,
+    };
+    const out = benchmarkSeries({ snapshots: [past, today], select: () => true, assign: () => 'nifty50', flowsFrom: today.holdings, priceInr: pricer, rebase: false });
+    expect(out.points.map((p) => [p.value, p.invested])).toEqual([
+      [1050, 1050],
+      [1100, 1100],
+    ]);
+    expect(out.benchmarkXirr).toBeCloseTo(out.portfolioXirr!, 9);
+  });
+
   it('prices a dollar benchmark in rupees at the rate on that day', () => {
     const p = benchmarkPricer(
       [{ benchmark: 'sp500', date: '2026-01-05', price: 500, currency: 'USD' }],

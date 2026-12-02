@@ -7,7 +7,7 @@ import { BrokerMailStatus } from '@/components/investments/BrokerMailStatus';
 import { BalanceRow } from '@/components/investments/ManualHoldingRows';
 import { InvestmentToolbar } from '@/components/investments/InvestmentsLayout';
 import { useInvestmentActions } from '@/components/investments/investmentActions';
-import { DayAmount, ReturnsStrip } from '@/components/investments/HoldingParts';
+import { DayAmount, LoadError, ReturnsStrip } from '@/components/investments/HoldingParts';
 import { HOLDING_NOUN, day, gainTone, percent, plural, rupee, signedRupee, since, xirrPercent } from '@/components/investments/format';
 import { GrowthChart } from '@/components/investments/GrowthChart';
 import { netWorthSeries, seriesOf } from '@/lib/investmentHistory';
@@ -15,7 +15,7 @@ import { withinPeriod } from '@/lib/chartPeriod';
 import { useChartPrefs } from '@/hooks/useChartPrefs';
 import { useBenchmarkComparison } from '@/hooks/useBenchmarkComparison';
 import { BenchmarkPicker, BenchmarkSummary } from '@/components/investments/BenchmarkSummary';
-import { CdslTotalsNote } from '@/components/investments/CdslNotice';
+import { TotalsNotes } from '@/components/investments/CdslNotice';
 import { CLASS_SLUG, useInvestmentHistory, useInvestments, type AssetClassKey, type AssetClassView, type FundHolding } from '@/hooks/useInvestments';
 import { topMovers, xirrSpanDays } from '@/lib/investmentMath';
 import { useCardDues, useCardDuesHistory } from '@/hooks/useCardDues';
@@ -144,7 +144,7 @@ export default function NetWorthPage() {
   const maxBank = bankRows.reduce((m, h) => Math.max(m, h.value ?? 0), 0);
   const movers = topMovers(holdings);
   const dues = useCardDues();
-  const { history, isLoading: historyLoading } = useInvestmentHistory();
+  const { history, isLoading: historyLoading, isError: historyError } = useInvestmentHistory();
   const growth = useMemo(
     () => (history && view ? seriesOf(history, () => true, { date: today, holdings: view.holdings }) : []),
     [history, view, today],
@@ -169,6 +169,11 @@ export default function NetWorthPage() {
   const chartPoints = benchView
     ? (bench.comparison?.points ?? [])
     : withinPeriod(worthView ? (worth?.points ?? []) : growth, prefs.period, today);
+  const chartError = historyError && !history
+    ? 'History could not be loaded. Try again shortly.'
+    : worthView && !benchView && (duesHistory.isError || dues.isError)
+      ? 'Card dues could not be loaded, so net worth over time is not drawn. Try again shortly.'
+      : null;
   const chartLoading = benchView
     ? bench.isLoading || (!bench.comparison && bench.available && !bench.error)
     : historyLoading || (worthView && (duesHistory.isLoading || dues.isLoading || !worth));
@@ -176,7 +181,7 @@ export default function NetWorthPage() {
   const [showIdleCards, setShowIdleCards] = useState(false);
   const chargedCards = dues.cards.filter((d) => d.charged > 0);
   const idleCards = dues.cards.filter((d) => d.charged <= 0);
-  const netWorth = totals ? totals.netWorth - dues.total : null;
+  const netWorth = totals ? totals.netWorth - (dues.isError ? 0 : dues.total) : null;
   const today1D = totals?.dayChange ?? null;
 
   return (
@@ -189,7 +194,7 @@ export default function NetWorthPage() {
       >
         <div>
           <h1 className="text-3xl font-heading font-bold text-foreground leading-none">Net worth</h1>
-          <p className="text-xs font-mono text-muted-foreground mt-2 uppercase tracking-widest">
+          <p className="hidden sm:block text-xs font-mono text-muted-foreground mt-2 uppercase tracking-widest">
             Investments and bank balances, less card dues
           </p>
         </div>
@@ -206,19 +211,8 @@ export default function NetWorthPage() {
           }))}
       />
 
-      {isError ? (
-        <div className="text-center py-16">
-          <p className="font-medium">Could not load your investments</p>
-          <p className="text-sm text-muted-foreground mt-1 max-w-sm mx-auto">
-            Nothing is lost. The holdings could not be read just now.
-          </p>
-          <button
-            onClick={() => refetch()}
-            className="mt-5 inline-flex items-center px-4 py-2 rounded-lg border border-border text-sm font-medium hover:bg-muted/30 transition-colors"
-          >
-            Try again
-          </button>
-        </div>
+      {isError && !view ? (
+        <LoadError onRetry={() => refetch()} />
       ) : isEmpty ? (
         <div className="text-center py-16">
           <Sprout className="w-10 h-10 mx-auto mb-4 text-muted-foreground/30" />
@@ -243,10 +237,14 @@ export default function NetWorthPage() {
                 <p className="mt-1.5 text-2xs text-muted-foreground">
                   investments <span className="amount text-foreground">{rupee(totals.value)}</span>
                   {' · '}bank <span className="amount text-foreground">{rupee(totals.cash)}</span>
-                  {hasCards && (
-                    <>
-                      {' · '}card dues <span className="amount text-foreground">−{rupee(dues.total)}</span>
-                    </>
+                  {dues.isError ? (
+                    <>{' · '}card dues could not be loaded and are not taken off</>
+                  ) : (
+                    hasCards && (
+                      <>
+                        {' · '}card dues <span className="amount text-foreground">−{rupee(dues.total)}</span>
+                      </>
+                    )
                   )}
                 </p>
               </>
@@ -262,36 +260,13 @@ export default function NetWorthPage() {
             xirrDays={xirrSpanDays(holdings)}
           />
 
-          {!isLoading && totals && (
-            <div className="mb-8 space-y-1 text-2xs text-muted-foreground">
-              {totals.valueOnlyCount > 0 && (
-                <p>
-                  {plural(totals.valueOnlyCount, 'balance')} entered by hand{' '}
-                  {totals.valueOnlyCount === 1 ? 'counts' : 'count'} toward value only, since a balance alone has no
-                  contribution history.
-                </p>
-              )}
-              {totals.excludedCount > 0 && (
-                <p>
-                  {plural(totals.excludedCount, 'holding')} left out of invested value, returns and XIRR because{' '}
-                  {totals.excludedCount === 1 ? 'its' : 'their'} purchase history is incomplete.{' '}
-                  {totals.excludedCount === 1 ? 'It still counts' : 'They still count'} toward current value.
-                </p>
-              )}
-              <CdslTotalsNote totals={totals} className="space-y-1" />
-              {totals.unpricedCount > 0 && (
-                <p>
-                  {plural(totals.unpricedCount, 'holding')} without a price yet, so current value and returns are
-                  understated and XIRR is withheld.
-                </p>
-              )}
-            </div>
-          )}
+          {!isLoading && totals && <TotalsNotes totals={totals} className="mb-8 space-y-1 text-2xs text-muted-foreground" />}
 
           {!isLoading && (
             <GrowthChart
               points={chartPoints}
               loading={chartLoading}
+              error={chartError}
               controls={{
                 period: prefs.period,
                 onPeriod: prefs.setPeriod,
@@ -305,17 +280,18 @@ export default function NetWorthPage() {
                 isDefault: prefs.isDefault(true),
                 onMakeDefault: () => prefs.saveDefault(true),
                 saving: prefs.saving,
+                saveFailed: !!prefs.saveError,
                 picker: benchView ? <BenchmarkPicker value={prefs.benchmark} onChange={prefs.setBenchmark} /> : undefined,
               }}
               note={
                 worthView ? (
-                  <>
+                  <span className="hidden sm:inline">
                     Each month-end is investments plus bank balances, less that month's card spend. At cost counts
                     investments at what you paid, so the gold band between the lines is your returns.
                     {bankSince && chartPoints.length > 0 && bankSince > chartPoints[0].date && (
                       <> Bank balances count from {day(bankSince)}, the first one entered.</>
                     )}
-                  </>
+                  </span>
                 ) : undefined
               }
               benchmarkLabel={bench.comparison?.label}
@@ -338,7 +314,7 @@ export default function NetWorthPage() {
               <p className="mt-3 text-2xl font-semibold currency-display">
                 <DayAmount change={today1D} />
               </p>
-              <p className="mt-0.5 text-2xs text-muted-foreground">
+              <p className="hidden sm:block mt-0.5 text-2xs text-muted-foreground">
                 1D returns on investments: each holding's move since its previous price
               </p>
               <div className="mt-5 grid gap-6 sm:grid-cols-2">
@@ -401,7 +377,9 @@ export default function NetWorthPage() {
                   </h2>
                   {hasCards && <span className="amount text-sm">{rupee(dues.total)}</span>}
                 </div>
-                {hasCards ? (
+                {dues.isError ? (
+                  <p className="py-3 text-xs text-muted-foreground">Card dues could not be loaded. Try again shortly.</p>
+                ) : hasCards ? (
                   <>
                     {[...chargedCards, ...(showIdleCards ? idleCards : [])].map((d) => (
                       <CardRow key={`${d.card.bankName}|${d.card.accountLast4}`} due={d} />
@@ -412,12 +390,12 @@ export default function NetWorthPage() {
                     {idleCards.length > 0 && (
                       <button
                         onClick={() => setShowIdleCards((v) => !v)}
-                        className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary/70 hover:text-primary transition-colors"
+                        className="mt-3 text-[10px] font-mono uppercase tracking-wider text-primary hover:underline underline-offset-4 transition-colors"
                       >
                         {showIdleCards ? 'Hide' : 'Show'} {plural(idleCards.length, 'card')} with no charges
                       </button>
                     )}
-                    <p className="mt-2 text-2xs text-muted-foreground">
+                    <p className="hidden sm:block mt-2 text-2xs text-muted-foreground">
                       Card dues are everything charged to the cards you marked this calendar month, in IST, less
                       refunds, including charges you don't count as spending, like a gift card load.
                     </p>
@@ -426,7 +404,7 @@ export default function NetWorthPage() {
                   !dues.isLoading && (
                     <p className="py-3 text-xs text-muted-foreground">
                       No cards marked. Mark your credit cards on the{' '}
-                      <Link to="/bank-accounts" className="text-primary/80 hover:text-primary">
+                      <Link to="/bank-accounts" className="text-primary hover:underline underline-offset-4">
                         Bank Accounts
                       </Link>{' '}
                       page and their spend this month is taken off net worth.

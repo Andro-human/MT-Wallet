@@ -139,6 +139,17 @@ export function portfolioHistory(input: {
 /** In both chart lines: not bank cash, not a balance alone, not an incomplete history, not awaiting a CAS. */
 export const counts = (h: Holding) => !h.isCash && !h.valueOnly && !h.incompleteHistory && !h.awaitingCas;
 
+/** Assets out of the chart lines today. They stay out of every month-end too, or a line would
+ *  carry a holding's past value and then drop as it leaves. */
+export function leftOutToday(holdings: Holding[]): Set<string> {
+  return new Set(holdings.filter((h) => !counts(h)).map((h) => h.assetId));
+}
+
+/** Held with no price yet: drawn at invested, as a month-end without a price is. */
+export function unpricedOf(holdings: Holding[]): Set<string> {
+  return new Set(holdings.filter((h) => h.kind === 'units' && h.held && h.value === null && h.invested !== null).map((h) => h.assetId));
+}
+
 /** Current value and invested value of the selected holdings. Bank cash, value-only
  *  balances and incomplete histories are left out of both, so the gap is the returns. */
 export function pointOf(
@@ -168,15 +179,17 @@ export function seriesOf(
   select: (h: Holding) => boolean,
   today: { date: string; holdings: Holding[] } | null,
 ): HistoryPoint[] {
-  const points = history.map((m) => pointOf(m.date, m.holdings, select, m.estimated));
-  if (today) points.push(pointOf(today.date, today.holdings, select));
+  const out = today ? leftOutToday(today.holdings) : new Set<string>();
+  const chosen = (h: Holding) => select(h) && !out.has(h.assetId);
+  const points = history.map((m) => pointOf(m.date, m.holdings, chosen, m.estimated));
+  if (today) points.push(pointOf(today.date, today.holdings, chosen, unpricedOf(today.holdings)));
   const first = points.findIndex((p) => p.value !== 0 || p.invested !== 0);
   return first < 0 ? [] : points.slice(first);
 }
 
 /** Holdings that would be drawn but are left out for incomplete history or a value-only balance. */
 export function leftOutCount(holdings: Holding[], select: (h: Holding) => boolean): number {
-  return holdings.filter((h) => select(h) && h.held && !h.isCash && (h.valueOnly || h.incompleteHistory || !!h.awaitingCas)).length;
+  return holdings.filter((h) => select(h) && !h.isCash && (h.valueOnly || h.incompleteHistory || !!h.awaitingCas)).length;
 }
 
 /** What a net worth point is made of. */
@@ -200,7 +213,7 @@ export interface ChartPoint {
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
 
-function worthOf(holdings: Holding[], estimated: Set<string>) {
+function worthOf(holdings: Holding[], estimated: Set<string>, leftOut: Set<string>) {
   let investments = 0;
   let bank = 0;
   let returns = 0;
@@ -213,7 +226,7 @@ function worthOf(holdings: Holding[], estimated: Set<string>) {
         hasCash = true;
       } else {
         investments += h.value;
-        if (counts(h) && h.invested !== null) returns += h.value - h.invested;
+        if (counts(h) && !leftOut.has(h.assetId) && h.invested !== null) returns += h.value - h.invested;
       }
     } else if (estimated.has(h.assetId)) {
       investments += h.invested ?? 0;
@@ -243,8 +256,9 @@ export function netWorthSeries(
       breakdown: { investments: round2(w.investments), bank: round2(w.bank), dues: round2(dues), returns: round2(w.returns) },
     });
   };
-  for (const m of history) push(m.date, worthOf(m.holdings, m.estimated), duesByMonth.get(m.month) ?? 0);
-  push(today.date, worthOf(today.holdings, new Set()), today.dues);
+  const leftOut = leftOutToday(today.holdings);
+  for (const m of history) push(m.date, worthOf(m.holdings, m.estimated, leftOut), duesByMonth.get(m.month) ?? 0);
+  push(today.date, worthOf(today.holdings, unpricedOf(today.holdings), leftOut), today.dues);
   const first = points.findIndex((p) => p.value !== 0);
   return { points: first < 0 ? [] : points.slice(first), bankFrom };
 }

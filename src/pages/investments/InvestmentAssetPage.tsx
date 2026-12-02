@@ -4,7 +4,7 @@ import { motion } from 'framer-motion';
 import { format } from 'date-fns';
 import { BalanceRow, FdRow } from '@/components/investments/ManualHoldingRows';
 import { useInvestmentActions } from '@/components/investments/investmentActions';
-import { BackLink, HoldingFacts, Ledger, ReturnsStrip } from '@/components/investments/HoldingParts';
+import { BackLink, HoldingFacts, Ledger, LoadError, ReturnsStrip } from '@/components/investments/HoldingParts';
 import { unitPlaces } from '@/components/investments/format';
 import { useCdslCheck, useFundPerformance, useInvestmentHistory, useInvestments } from '@/hooks/useInvestments';
 import { FundStanding } from '@/components/investments/FundPerformance';
@@ -19,12 +19,12 @@ import { Skeleton } from '@/components/ui/skeleton';
 export default function InvestmentAssetPage() {
   const { classSlug, assetId } = useParams();
   const actions = useInvestmentActions();
-  const { view, isLoading } = useInvestments();
+  const { view, isLoading, isError, refetch } = useInvestments();
   const today = format(new Date(), 'yyyy-MM-dd');
 
   const c = view?.classes.find((x) => x.slug === classSlug);
   const h = c?.holdings.find((x) => x.assetId === assetId);
-  const { history, isLoading: historyLoading } = useInvestmentHistory();
+  const { history, isLoading: historyLoading, isError: historyError } = useInvestmentHistory();
   const prefs = useChartPrefs();
   const perf = useFundPerformance();
   const cdsl = useCdslCheck();
@@ -48,6 +48,14 @@ export default function InvestmentAssetPage() {
       </div>
     );
   }
+  if (isError && !view) {
+    return (
+      <>
+        <BackLink to={c ? `/net-worth/${c.slug}` : '/net-worth'} label={c ? c.label : 'Net worth'} />
+        <LoadError onRetry={() => refetch()} />
+      </>
+    );
+  }
   if (!c || !h) {
     return (
       <div className="py-16 text-center">
@@ -63,12 +71,14 @@ export default function InvestmentAssetPage() {
     <GrowthChart
       points={withinPeriod(growth, prefs.period, today)}
       loading={historyLoading}
+      error={historyError && !history ? 'History could not be loaded. Try again shortly.' : null}
       controls={{
         period: prefs.period,
         onPeriod: prefs.setPeriod,
         isDefault: prefs.isDefault(false),
         onMakeDefault: () => prefs.saveDefault(false),
         saving: prefs.saving,
+        saveFailed: !!prefs.saveError,
       }}
     />
   );
