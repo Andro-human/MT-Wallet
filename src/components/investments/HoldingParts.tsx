@@ -213,11 +213,13 @@ export function HoldingFacts({ holding: h, showDay = true }: { holding: FundHold
       ) : (
         <div className={line}>
           <span className="amount">
-            {held
-              ? `${units(h.units, places)} ${isCrypto ? 'coins' : isStock ? 'shares' : 'units'}`
-              : isStock
-                ? 'all sold'
-                : 'fully redeemed'}
+            {h.unitsUnknown
+              ? 'units unknown'
+              : held
+                ? `${units(h.units, places)} ${isCrypto ? 'coins' : isStock ? 'shares' : 'units'}`
+                : isStock
+                  ? 'all sold'
+                  : 'fully redeemed'}
           </span>
           {h.invested !== null && held && <span className="amount">invested {rupee(h.invested)}</span>}
           {avgCost !== null && (
@@ -283,11 +285,15 @@ export function HoldingFacts({ holding: h, showDay = true }: { holding: FundHold
       {h.awaitingCas && <AwaitingCasNote awaiting={h.awaitingCas} />}
       {h.incompleteHistory && (
         <p className="mt-1.5 text-2xs text-muted-foreground">
-          History is incomplete: units were sold that no imported purchase accounts for. Value only; left out of
-          invested, returns and XIRR.
+          History is incomplete: units were sold that no imported purchase accounts for.{' '}
+          {h.unitsUnknown
+            ? 'How many are held is unknown, so it has no value; import a statement that covers the earlier purchases.'
+            : h.valuedFromStatement
+              ? `Valued at the units on the ${day(h.valuedFromStatement)} statement, plus trades since. Value only; left out of invested, returns and XIRR.`
+              : 'Value only; left out of invested, returns and XIRR.'}
         </p>
       )}
-      {held && h.value === null && (
+      {held && h.value === null && !h.unitsUnknown && (
         <p className="mt-1.5 text-2xs text-muted-foreground">No price has been fetched for this yet, so it has no value or returns.</p>
       )}
     </>

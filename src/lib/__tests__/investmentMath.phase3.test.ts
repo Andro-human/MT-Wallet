@@ -108,6 +108,19 @@ describe('computeFdHolding', () => {
     expect(h.realisedGain).toBe(3476.03);
   });
 
+  it('counts the maturity-day payout once when the close is recorded after maturity', () => {
+    const terms = fdTerms({ interest: 'payout', maturity_date: '2026-01-01' });
+    const closeOn = (date: string) =>
+      computeFdHolding('a', [principal(), txn({ type: 'fd_close', date, amount: -101800 })], terms, '2026-02-01');
+    const onTime = closeOn('2026-01-01');
+    const late = closeOn('2026-01-03');
+    expect(late.fd?.received).toBe(onTime.fd?.received);
+    expect(late.realisedGain).toBe(onTime.realisedGain);
+    expect(late.flows.filter((f) => f.date === '2026-01-01')).toEqual([]);
+    expect(late.xirr!).toBeLessThan(onTime.xirr!);
+    expect(late.xirr!).toBeGreaterThan(onTime.xirr! - 0.005);
+  });
+
   it('marks a deposit with unreadable terms or no principal as incomplete', () => {
     expect(computeFdHolding('a', [principal()], { rate: 7 }, '2026-01-01').incompleteHistory).toBe(true);
     expect(computeFdHolding('a', [], fdTerms(), '2026-01-01').incompleteHistory).toBe(true);

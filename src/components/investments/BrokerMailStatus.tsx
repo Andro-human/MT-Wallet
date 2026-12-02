@@ -6,6 +6,7 @@ import {
   useCheckBrokerMailNow,
   usePickBrokerMailStock,
   useRetryBrokerMail,
+  useRefreshOnImport,
   useStatementPassword,
   type BrokerMailRow,
 } from '@/hooks/useBrokerMail';
@@ -144,6 +145,7 @@ function Pick({ row, usStocks }: { row: BrokerMailRow; usStocks: Props['usStocks
 export function BrokerMailStatus({ usStocks, className = 'mt-10' }: Props) {
   const [checkingSince, setCheckingSince] = useState<number | null>(null);
   const { data } = useBrokerMail(checkingSince !== null);
+  useRefreshOnImport(data?.lastProcessed);
   const checkNow = useCheckBrokerMailNow();
   const retry = useRetryBrokerMail();
 

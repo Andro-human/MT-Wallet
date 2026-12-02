@@ -95,8 +95,16 @@ export function TotalsNotes({ totals, className }: { totals: PortfolioTotals; cl
       {totals.excludedCount > 0 && (
         <p>
           {plural(totals.excludedCount, 'holding')} left out of invested value, returns and XIRR because{' '}
-          {totals.excludedCount === 1 ? 'its' : 'their'} purchase history is incomplete.{' '}
-          {totals.excludedCount === 1 ? 'It still counts' : 'They still count'} toward current value.
+          {totals.excludedCount === 1 ? 'its' : 'their'} purchase history is incomplete.
+          {totals.excludedCount > totals.excludedNoValueCount &&
+            (totals.excludedCount === 1 ? ' It still counts toward current value.' : ' Those with a value still count toward current value.')}
+        </p>
+      )}
+      {totals.excludedNoValueCount > 0 && (
+        <p>
+          {plural(totals.excludedNoValueCount, 'holding')} {totals.excludedNoValueCount === 1 ? 'has' : 'have'} no value
+          either: sales were imported without the purchases before them, or a deposit's terms could not be read. Import a
+          statement that covers the earlier purchases.
         </p>
       )}
       <CdslTotalsNote totals={totals} className="space-y-1" />

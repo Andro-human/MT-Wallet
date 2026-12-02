@@ -810,7 +810,7 @@ export function useCdslCheck() {
     }
     const funds: CdslFund[] = view.holdings
       .filter((h) => h.asset.asset_class === 'mutual_fund' && h.asset.isin && !h.awaitingCas)
-      .map((h) => ({ assetId: h.assetId, isin: h.asset.isin!, name: h.asset.name, units: h.units, casAsOf: casAsOf.get(h.assetId) ?? null }));
+      .map((h) => ({ assetId: h.assetId, isin: h.asset.isin!, name: h.asset.name, units: h.ledgerUnits, casAsOf: casAsOf.get(h.assetId) ?? null }));
     const awaitingIsins = new Set(view.holdings.filter((h) => h.awaitingCas).map((h) => h.asset.isin));
     return cdslCheck(
       rows.filter((r) => !awaitingIsins.has(r.isin)),

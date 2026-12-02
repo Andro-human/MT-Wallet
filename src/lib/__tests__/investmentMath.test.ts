@@ -617,3 +617,64 @@ describe('observed units with a lagging source', () => {
     expect(computeHolding('fund-a', ledger, null, obs(11, '2026-12-01', 3)).unitsMismatch).toBe(true);
   });
 });
+
+describe('an incomplete history: sales imported without the purchases before them', () => {
+  const short = [buy('2026-03-01', 5, 500), sell('2026-04-01', 15, 1800)];
+  const obs = (asOf: string, units: number) => ({ assetId: 'fund-a', accountRef: 'folio-1', asOf, units });
+
+  it('with no statement, has unknown units and no value, stays held, and never counts negative', () => {
+    const h = computeHolding('fund-a', short, price('2026-05-01', 120), [], undefined, {
+      previousPrice: price('2026-04-30', 118),
+      asOf: '2026-05-01',
+    });
+    expect(h).toMatchObject({ held: true, value: null, units: 0, ledgerUnits: -10, unitsUnknown: true, incompleteHistory: true });
+    expect(h.dayChange).toBeNull();
+    const { totals } = computePortfolio({
+      asOf: '2026-05-01',
+      transactions: [...short, buy('2026-03-01', 10, 1000, { assetId: 'fund-b' })],
+      prices: [price('2026-05-01', 120), price('2026-05-01', 100, 'fund-b')],
+    });
+    expect(totals.value).toBe(1000);
+    expect(totals.excludedCount).toBe(1);
+    expect(totals.excludedNoValueCount).toBe(1);
+  });
+
+  it('a dollar holding with unknown units has no dollar value either', () => {
+    const usd = short.map((t) => ({ ...t, currency: 'USD', amountInr: Number(t.amount) * 85 }));
+    const h = computeHolding('fund-a', usd, { ...price('2026-05-01', 12), currency: 'USD', inrPerUnit: 85 });
+    expect(h.value).toBeNull();
+    expect(h.native?.value).toBeNull();
+  });
+
+  it('with a statement, is valued at its units plus the rows dated after it', () => {
+    const later = [...short, sell('2026-04-20', 5, 600)];
+    const h = computeHolding('fund-a', later, price('2026-05-01', 120), [obs('2026-04-10', 30)]);
+    expect(h).toMatchObject({ held: true, units: 25, value: 3000, ledgerUnits: -15, valuedFromStatement: '2026-04-10', unitsMismatch: false });
+    expect(h.invested).toBeNull();
+  });
+
+  it('also corrects a partial history whose units stay positive', () => {
+    const partial = [buy('2026-01-01', 50, 5000), sell('2026-02-01', 30, 3600), buy('2026-03-01', 50, 5000)];
+    const h = computeHolding('fund-a', [sell('2025-12-01', 10, 900), ...partial], price('2026-05-01', 100), [obs('2026-04-01', 120)]);
+    expect(h).toMatchObject({ ledgerUnits: 60, units: 120, value: 12000, incompleteHistory: true });
+  });
+
+  it('leaves a complete history, and one fully sold, as they were', () => {
+    const sold = computeHolding('fund-a', [buy('2026-01-01', 10, 1000), sell('2026-02-01', 10, 1200)], price('2026-05-01', 120));
+    expect(sold).toMatchObject({ held: false, units: 0, ledgerUnits: 0, unitsUnknown: false, value: 0, valuedFromStatement: null });
+  });
+
+  it('does not report a sold deposit with unreadable terms as having no value', () => {
+    const { totals } = computePortfolio({
+      asOf: '2026-05-01',
+      assets: [{ id: 'fd-1', assetClass: 'fd', terms: { rate: 7 } }],
+      transactions: [
+        txn({ assetId: 'fd-1', type: 'contribution', date: '2025-01-01', amount: 100000 }),
+        txn({ assetId: 'fd-1', type: 'fd_close', date: '2026-01-01', amount: -107000 }),
+      ],
+      prices: [],
+    });
+    expect(totals.excludedCount).toBe(1);
+    expect(totals.excludedNoValueCount).toBe(0);
+  });
+});
