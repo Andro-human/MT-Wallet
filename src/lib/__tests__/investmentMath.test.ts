@@ -678,3 +678,51 @@ describe('an incomplete history: sales imported without the purchases before the
     expect(totals.excludedNoValueCount).toBe(0);
   });
 });
+
+describe('incomplete history units, account by account', () => {
+  const at = (account: string) => ({ accountRef: account });
+  const obs = (account: string, asOf: string, units: number) => ({ assetId: 'fund-a', accountRef: account, asOf, units });
+  const p = price('2026-05-01', 100);
+
+  it('an account with no statement adds its own ledger units', () => {
+    const rows = [buy('2025-01-01', 100, 10000, at('A')), sell('2026-03-01', 10, 1100, at('B'))];
+    const h = computeHolding('fund-a', rows, p, [obs('B', '2026-04-10', 30)]);
+    expect(h).toMatchObject({ units: 130, value: 13000, unitsUnknown: false, valuedFromStatement: '2026-04-10' });
+  });
+
+  it('each incomplete account counts its rows after its own statement', () => {
+    const rows = [
+      sell('2025-12-01', 5, 500, at('A')),
+      sell('2026-03-01', 20, 2000, at('A')),
+      sell('2025-12-01', 5, 500, at('B')),
+    ];
+    const h = computeHolding('fund-a', rows, p, [obs('A', '2026-01-31', 100), obs('B', '2026-04-30', 50)]);
+    expect(h).toMatchObject({ units: 130, valuedFromStatement: '2026-04-30' });
+  });
+
+  it('a complete account keeps its ledger, and its own statement still flags a mismatch', () => {
+    const rows = [buy('2025-01-01', 40, 4000, at('A')), sell('2026-01-01', 10, 1000, at('B'))];
+    const differs = computeHolding('fund-a', rows, p, [obs('A', '2026-04-10', 35), obs('B', '2026-04-10', 20)]);
+    expect(differs).toMatchObject({ units: 60, unitsMismatch: true });
+    const agrees = computeHolding('fund-a', rows, p, [obs('A', '2026-04-10', 40), obs('B', '2026-04-10', 20)]);
+    expect(agrees).toMatchObject({ units: 60, unitsMismatch: false });
+  });
+
+  it('an account with a statement and no rows still counts', () => {
+    const rows = [sell('2026-01-01', 10, 1000, at('A'))];
+    const h = computeHolding('fund-a', rows, p, [obs('A', '2026-02-01', 15), obs('C', '2026-02-01', 5)]);
+    expect(h.units).toBe(20);
+  });
+
+  it('later sales beyond a stale statement make the units unknown, not negative, with no mismatch', () => {
+    const rows = [sell('2026-01-01', 5, 500, at('A')), sell('2026-04-20', 15, 1500, at('A'))];
+    const h = computeHolding('fund-a', rows, p, [obs('A', '2026-04-10', 10)]);
+    expect(h).toMatchObject({ unitsUnknown: true, value: null, held: true, valuedFromStatement: '2026-04-10', unitsMismatch: false });
+  });
+
+  it('a positive account cannot hide one whose units are unknown', () => {
+    const rows = [buy('2025-01-01', 100, 10000, at('A')), sell('2026-01-01', 30, 3000, at('B'))];
+    const h = computeHolding('fund-a', rows, p, [obs('A', '2026-04-10', 100)]);
+    expect(h).toMatchObject({ unitsUnknown: true, value: null, valuedFromStatement: null });
+  });
+});
