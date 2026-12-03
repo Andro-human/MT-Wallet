@@ -171,7 +171,8 @@ export interface Holding {
   ledgerUnits: number;
   /** An incomplete history with more sold than bought and no statement: units, value and returns are unknown. */
   unitsUnknown: boolean;
-  /** Statement date the units of an incomplete history come from. */
+  /** Latest statement date the units of an incomplete history come from; with unknown units, the
+   *  statement that later sales exceed. */
   valuedFromStatement: string | null;
   /** FIFO cost of the units still held, in rupees. Null when history is incomplete. */
   invested: number | null;
@@ -607,9 +608,11 @@ function walkAll(byAccount: Map<string, LedgerTxn[]>, amountOf: AmountOf, tolera
   let dividends = 0n;
   let charges = 0n;
   let incomplete = false;
+  const incompleteAccounts = new Set<string>();
   const flows: { date: string; paise: bigint }[] = [];
-  for (const accountTxns of byAccount.values()) {
+  for (const [account, accountTxns] of byAccount) {
     const r = walkAccount(accountTxns, amountOf, tolerance);
+    if (r.incomplete) incompleteAccounts.add(account);
     invested += r.lots.reduce((s, l) => s + l.cost, 0n);
     realised += r.realised;
     dividends += r.dividends;
@@ -618,7 +621,46 @@ function walkAll(byAccount: Map<string, LedgerTxn[]>, amountOf: AmountOf, tolera
     flows.push(...r.flows);
   }
   flows.sort((a, b) => a.date.localeCompare(b.date));
-  return { invested, realised, dividends, charges, incomplete, flows };
+  return { invested, realised, dividends, charges, incomplete, incompleteAccounts, flows };
+}
+
+/**
+ * Units of an incomplete history, account by account: a complete account counts
+ * its ledger; an incomplete one its latest statement plus its rows after it, or
+ * its ledger when it has no statement. Units are null when any account comes out
+ * below zero, so a positive account cannot hide one whose holding is unknown.
+ * `statementAsOf` is the latest statement used, or for unknown units the
+ * statement of the account that went below zero.
+ */
+function incompleteUnits(
+  byAccount: Map<string, LedgerTxn[]>,
+  incompleteAccounts: Set<string>,
+  observations: UnitObservation[],
+  tolerance: bigint,
+): { units: bigint | null; statementAsOf: string | null } {
+  const statements = new Map<string, UnitObservation>();
+  for (const o of observations) {
+    if (o.units === null || o.units === undefined) continue;
+    const seen = statements.get(o.accountRef);
+    if (!seen || o.asOf > seen.asOf) statements.set(o.accountRef, o);
+  }
+  let total = 0n;
+  let statementAsOf: string | null = null;
+  for (const account of new Set([...byAccount.keys(), ...statements.keys()])) {
+    const rows = byAccount.get(account) ?? [];
+    const statement = statements.get(account);
+    let units: bigint;
+    if (statement && (incompleteAccounts.has(account) || rows.length === 0)) {
+      units = rows.reduce((sum, t) => (t.date > statement.asOf ? sum + toUnits(t.units) : sum), toUnits(statement.units));
+      if (units < -tolerance) return { units: null, statementAsOf: statement.asOf };
+      if (statementAsOf === null || statement.asOf > statementAsOf) statementAsOf = statement.asOf;
+    } else {
+      units = rows.reduce((sum, t) => sum + toUnits(t.units), 0n);
+      if (units < -tolerance) return { units: null, statementAsOf: null };
+    }
+    total += units;
+  }
+  return { units: total, statementAsOf };
 }
 
 export function computeHolding(
@@ -643,12 +685,9 @@ export function computeHolding(
   const flows: CashFlow[] = inr.flows.map((f) => ({ date: f.date, amount: rupees(f.paise) }));
 
   const observed = latestObservedUnits(observations);
-  const fromStatement =
-    incomplete && observed !== null
-      ? toUnits(observed.units) + txns.reduce((sum, t) => (t.date > observed.asOf ? sum + toUnits(t.units) : sum), 0n)
-      : null;
-  const unitsUnknown = incomplete && fromStatement === null && unitsScaled < -unitTolerance;
-  const valued = fromStatement ?? (unitsUnknown ? null : unitsScaled);
+  const partial = incomplete ? incompleteUnits(byAccount, inr.incompleteAccounts, observations, unitTolerance) : null;
+  const unitsUnknown = partial !== null && partial.units === null;
+  const valued = partial ? partial.units : unitsScaled;
   const held = valued === null || valued > unitTolerance;
   const nativeCurrency = txns.find((t) => !isRupee(t.currency))?.currency ?? price?.currency ?? 'INR';
   const priceInRupees = price !== null && isRupee(price.currency);
@@ -696,7 +735,7 @@ export function computeHolding(
     units: valued === null ? 0 : unitsNumber(valued),
     ledgerUnits: unitsNumber(unitsScaled),
     unitsUnknown,
-    valuedFromStatement: fromStatement === null ? null : observed!.asOf,
+    valuedFromStatement: partial?.statementAsOf ?? null,
     invested: incomplete ? null : rupees(invested),
     value: valuePaise === null ? null : rupees(valuePaise),
     unrealisedGain: incomplete || valuePaise === null ? null : rupees(valuePaise - invested),
@@ -714,11 +753,11 @@ export function computeHolding(
     observedAsOf: observed?.asOf ?? null,
     // An estimated credit can be dated on the statement day itself (NAV of the allotment day).
     unitsMismatch:
-      fromStatement === null &&
+      !incomplete &&
       observed !== null &&
       !agreesWithObservation(txns.filter((t) => !t.estimated), observed, unitTolerance),
     flows,
-    dayChange: day && fromStatement === null && !unitsUnknown ? dayChange(txns, inr.flows, price, day.previousPrice, day.asOf) : null,
+    dayChange: day && valued === unitsScaled ? dayChange(txns, inr.flows, price, day.previousPrice, day.asOf) : null,
     estimated: estimatedSummary(txns),
     awaitingCas: null,
   };

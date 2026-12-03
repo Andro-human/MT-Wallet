@@ -287,7 +287,9 @@ export function HoldingFacts({ holding: h, showDay = true }: { holding: FundHold
         <p className="mt-1.5 text-2xs text-muted-foreground">
           History is incomplete: units were sold that no imported purchase accounts for.{' '}
           {h.unitsUnknown
-            ? 'How many are held is unknown, so it has no value; import a statement that covers the earlier purchases.'
+            ? h.valuedFromStatement
+              ? `Later sales exceed the units on the ${day(h.valuedFromStatement)} statement, so how many are held is unknown and it has no value; import a newer statement.`
+              : 'How many are held is unknown, so it has no value; import a statement that covers the earlier purchases.'
             : h.valuedFromStatement
               ? `Valued at the units on the ${day(h.valuedFromStatement)} statement, plus trades since. Value only; left out of invested, returns and XIRR.`
               : 'Value only; left out of invested, returns and XIRR.'}
@@ -326,7 +328,7 @@ export function HoldingRow({
             {h.asset.name}
           </span>
           <span className="flex items-baseline gap-2 shrink-0">
-            <span className="amount text-sm">{h.value !== null ? rupee(h.value) : 'no price'}</span>
+            <span className="amount text-sm">{h.value !== null ? rupee(h.value) : h.unitsUnknown ? 'no value' : 'no price'}</span>
             <ChevronRight className="w-3.5 h-3.5 self-center text-muted-foreground" />
           </span>
         </div>
