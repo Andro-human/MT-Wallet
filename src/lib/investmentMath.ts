@@ -637,7 +637,7 @@ function incompleteUnits(
   incompleteAccounts: Set<string>,
   observations: UnitObservation[],
   tolerance: bigint,
-): { units: bigint | null; statementAsOf: string | null } {
+): { units: bigint | null; statementAsOf: string | null; mismatch: boolean } {
   const statements = new Map<string, UnitObservation>();
   for (const o of observations) {
     if (o.units === null || o.units === undefined) continue;
@@ -646,21 +646,26 @@ function incompleteUnits(
   }
   let total = 0n;
   let statementAsOf: string | null = null;
+  let mismatch = false;
   for (const account of new Set([...byAccount.keys(), ...statements.keys()])) {
     const rows = byAccount.get(account) ?? [];
     const statement = statements.get(account);
     let units: bigint;
     if (statement && (incompleteAccounts.has(account) || rows.length === 0)) {
       units = rows.reduce((sum, t) => (t.date > statement.asOf ? sum + toUnits(t.units) : sum), toUnits(statement.units));
-      if (units < -tolerance) return { units: null, statementAsOf: statement.asOf };
+      if (units < -tolerance) return { units: null, statementAsOf: statement.asOf, mismatch: false };
       if (statementAsOf === null || statement.asOf > statementAsOf) statementAsOf = statement.asOf;
     } else {
       units = rows.reduce((sum, t) => sum + toUnits(t.units), 0n);
-      if (units < -tolerance) return { units: null, statementAsOf: null };
+      if (units < -tolerance) return { units: null, statementAsOf: null, mismatch: false };
+      if (statement) {
+        const observed = { units: Number(statement.units), asOf: statement.asOf, lagDays: statement.lagDays ?? 0 };
+        mismatch ||= !agreesWithObservation(rows.filter((t) => !t.estimated), observed, tolerance);
+      }
     }
     total += units;
   }
-  return { units: total, statementAsOf };
+  return { units: total, statementAsOf, mismatch };
 }
 
 export function computeHolding(
@@ -752,9 +757,9 @@ export function computeHolding(
     observedUnits: observed?.units ?? null,
     observedAsOf: observed?.asOf ?? null,
     // An estimated credit can be dated on the statement day itself (NAV of the allotment day).
-    unitsMismatch:
-      !incomplete &&
-      observed !== null &&
+    unitsMismatch: partial
+      ? partial.mismatch
+      : observed !== null &&
       !agreesWithObservation(txns.filter((t) => !t.estimated), observed, unitTolerance),
     flows,
     dayChange: day && valued === unitsScaled ? dayChange(txns, inr.flows, price, day.previousPrice, day.asOf) : null,

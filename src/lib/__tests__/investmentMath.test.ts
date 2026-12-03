@@ -700,10 +700,12 @@ describe('incomplete history units, account by account', () => {
     expect(h).toMatchObject({ units: 130, valuedFromStatement: '2026-04-30' });
   });
 
-  it('a complete account keeps its ledger even when it has a statement', () => {
+  it('a complete account keeps its ledger, and its own statement still flags a mismatch', () => {
     const rows = [buy('2025-01-01', 40, 4000, at('A')), sell('2026-01-01', 10, 1000, at('B'))];
-    const h = computeHolding('fund-a', rows, p, [obs('A', '2026-04-10', 35), obs('B', '2026-04-10', 20)]);
-    expect(h.units).toBe(60);
+    const differs = computeHolding('fund-a', rows, p, [obs('A', '2026-04-10', 35), obs('B', '2026-04-10', 20)]);
+    expect(differs).toMatchObject({ units: 60, unitsMismatch: true });
+    const agrees = computeHolding('fund-a', rows, p, [obs('A', '2026-04-10', 40), obs('B', '2026-04-10', 20)]);
+    expect(agrees).toMatchObject({ units: 60, unitsMismatch: false });
   });
 
   it('an account with a statement and no rows still counts', () => {
