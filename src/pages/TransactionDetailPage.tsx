@@ -4,6 +4,7 @@ import { motion } from 'framer-motion';
 import { ArrowLeft, MessageSquare, TrendingUp, TrendingDown, ChevronRight, Folder, MoreVertical, RefreshCw, Sliders, Pencil, Trash2, Wallet, Copy, AlertTriangle, Link2, Repeat, HandCoins, Sparkles } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { useTransaction, useUpdateTransaction } from '@/hooks/useTransactions';
+import { useSyncRunForMessage } from '@/hooks/useSyncRuns';
 import { useAutoLinkSubscription } from '@/hooks/useSubscriptions';
 import { useTransactionGroups } from '@/hooks/useTransactionGroups';
 import { useCategories } from '@/hooks/useCategories';
@@ -48,6 +49,8 @@ export default function TransactionDetailPage() {
   const { toast } = useToast();
   
   const { data: transaction, isLoading } = useTransaction(id!);
+  const smsId = (transaction as { sms_id?: number | string | null } | null | undefined)?.sms_id;
+  const { data: syncRunId } = useSyncRunForMessage(smsId == null ? null : Number(smsId));
   const { data: groups = [] } = useTransactionGroups();
   const { data: categories = [] } = useCategories();
   const { data: linkedRefunds = [] } = useRefundLinksForOriginal(id!);
@@ -929,7 +932,18 @@ export default function TransactionDetailPage() {
             transition={{ delay: 0.25, duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
             className="glass-card p-5"
           >
-            <p className="text-sm font-semibold text-foreground mb-3">Original SMS</p>
+            <div className="flex items-center justify-between mb-3">
+              <p className="text-sm font-semibold text-foreground">Original SMS</p>
+              {syncRunId && (
+                <Link
+                  to={`/sync/${syncRunId}?msg=${smsId}`}
+                  className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+                >
+                  Sync log
+                  <ChevronRight className="w-4 h-4" />
+                </Link>
+              )}
+            </div>
             <p className="text-xs text-muted-foreground font-mono whitespace-pre-wrap break-all p-3 bg-muted/30 rounded-xl">
               {transaction.raw_sms}
             </p>

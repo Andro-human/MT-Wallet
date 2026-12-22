@@ -1,6 +1,7 @@
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
+import { searchTextParam, type SyncSearch } from '@/lib/syncSearch';
 
 export interface SyncRunMessage {
   id: number;
@@ -52,55 +53,94 @@ export interface SyncRun {
   created_at: string;
 }
 
-export function useSyncRuns() {
+export type SyncRunSort = 'newest' | 'oldest' | 'longest' | 'messages';
+
+export const SYNC_RUN_SORTS: { value: SyncRunSort; label: string }[] = [
+  { value: 'newest', label: 'Newest first' },
+  { value: 'oldest', label: 'Oldest first' },
+  { value: 'longest', label: 'Longest run' },
+  { value: 'messages', label: 'Most messages' },
+];
+
+/** A row of the run list. The heavy `messages` and `details` arrays stay on the
+ *  server; a text search returns only the message that matched. */
+export type SyncRunListItem = Omit<SyncRun, 'user_id' | 'messages' | 'details' | 'usage'> & {
+  match_sms_id: number | null;
+  match_sender: string | null;
+  match_snippet: string | null;
+};
+
+const PAGE_SIZE = 50;
+
+export function useSyncRuns(search: SyncSearch, sort: SyncRunSort) {
   const { user } = useAuth();
-  const PAGE_SIZE = 50;
+  const text = searchTextParam(search);
+  const from = search.from?.toISOString() ?? null;
+  const to = search.to?.toISOString() ?? null;
 
   return useInfiniteQuery({
-    queryKey: ['sync-runs', user?.id],
+    queryKey: ['sync-runs', user?.id, text, from, to, search.weekday, sort],
     queryFn: async ({ pageParam = 0 }) => {
-      const start = pageParam * PAGE_SIZE;
-      const end = start + PAGE_SIZE - 1;
-
-      const { data, error } = await (supabase as any)
-        .from('sync_runs')
-        .select('id, started_at, completed_at, duration_ms, status, total_messages, inserted, skipped, errors, error_message, source, rowid_range, created_at')
-        .order('started_at', { ascending: false })
-        .range(start, end);
+      const { data, error } = await (supabase as any).rpc('search_sync_runs', {
+        p_text: text,
+        p_from: from,
+        p_to: to,
+        p_weekday: search.weekday,
+        p_tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        p_sort: sort,
+        p_limit: PAGE_SIZE,
+        p_offset: pageParam * PAGE_SIZE,
+      });
 
       if (error) throw error;
-      
-      let totalCount: number | null = null;
-      let successCount: number | null = null;
-      
-      // Only fetch the global totals on the first page load
-      if (pageParam === 0 && user?.id) {
-        const { count: total, error: countErr } = await (supabase as any)
-          .from('sync_runs')
-          .select('*', { count: 'exact', head: true })
-          .eq('user_id', user.id);
-          
-        const { count: success, error: successErr } = await (supabase as any)
-          .from('sync_runs')
-          .select('*', { count: 'exact', head: true })
-          .eq('status', 'success')
-          .eq('user_id', user.id);
-          
-        if (!countErr && total !== null) totalCount = total;
-        if (!successErr && success !== null) successCount = success;
-      }
-      
-      const runs = (data || []) as SyncRun[];
+
+      const runs = (data?.runs ?? []) as SyncRunListItem[];
       return {
         runs,
-        totalCount,
-        successCount,
+        total: Number(data?.total ?? 0),
         nextCursor: runs.length === PAGE_SIZE ? pageParam + 1 : undefined,
       };
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor,
     initialPageParam: 0,
     enabled: !!user,
+    placeholderData: keepPreviousData,
+  });
+}
+
+/** The run that holds a message, by the id a transaction keeps as `sms_id`. */
+export function useSyncRunForMessage(smsId: number | null | undefined) {
+  const { user } = useAuth();
+
+  return useQuery({
+    queryKey: ['sync-run-for-message', user?.id, smsId],
+    queryFn: async () => {
+      const { data, error } = await (supabase as any).rpc('sync_run_for_message', { p_sms_id: smsId });
+      if (error) throw error;
+      return (data as string | null) ?? null;
+    },
+    enabled: !!user && smsId != null,
+    staleTime: Infinity,
+  });
+}
+
+/** Transaction id per message id, for the messages of one run that became transactions. */
+export function useSyncRunTransactions(runId: string | undefined, smsIds: number[]) {
+  const { user } = useAuth();
+
+  return useQuery({
+    queryKey: ['sync-run', runId, 'transactions', smsIds],
+    queryFn: async () => {
+      const { data, error } = await (supabase as any)
+        .from('transactions')
+        .select('id, sms_id')
+        .eq('user_id', user!.id)
+        .in('sms_id', smsIds);
+      if (error) throw error;
+      const rows = (data ?? []) as { id: string; sms_id: number | string }[];
+      return new Map<number, string>(rows.map((t) => [Number(t.sms_id), t.id]));
+    },
+    enabled: !!user && !!runId && smsIds.length > 0,
   });
 }
 
