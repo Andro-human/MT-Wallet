@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { formatINR } from '@/lib/formatCurrency';
 import { TransactionWithCategory } from '@/types/database';
 import { entityColor } from '@/lib/categoryColors';
+import { GroupTag, type RowGroup } from './GroupTag';
 
 interface CombinedTransactionCardProps {
   members: TransactionWithCategory[];
@@ -14,11 +15,19 @@ interface CombinedTransactionCardProps {
   onUngroup?: () => void;
   /** Refund-adjusted amount for a member, or undefined when no refund link touches it. */
   netAmountFor?: (txn: TransactionWithCategory) => number | undefined;
+  groupFor?: (txn: TransactionWithCategory) => RowGroup | null | undefined;
 }
 
 // Display-only: the member rows are the real records; aggregates count them individually.
-export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmountFor }: CombinedTransactionCardProps) {
+export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmountFor, groupFor }: CombinedTransactionCardProps) {
   const [expanded, setExpanded] = useState(false);
+
+  // One tag on the parent when every leg shares a group; otherwise each leg shows its own.
+  const sharedGroup = useMemo(() => {
+    const first = members[0]?.group_id;
+    if (!first || members.some((m) => m.group_id !== first)) return null;
+    return groupFor?.(members[0]) ?? null;
+  }, [members, groupFor]);
 
   const memberNets = useMemo(
     () => new Map(members.map((m) => [m.id, netAmountFor?.(m)])),
@@ -97,11 +106,14 @@ export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmou
           )}>
             {note || label}
           </p>
-          <p className="mt-1 text-2xs font-mono uppercase tracking-wide text-muted-foreground truncate">
-            {[note ? label : null, when ? format(new Date(when), 'HH:mm') : null, `${members.length} combined`]
-              .filter(Boolean)
-              .join('  ·  ')}
-          </p>
+          <div className="mt-1 flex items-center gap-2 min-w-0">
+            <p className="min-w-0 text-2xs font-mono uppercase tracking-wide text-muted-foreground truncate">
+              {[note ? label : null, when ? format(new Date(when), 'HH:mm') : null, `${members.length} combined`]
+                .filter(Boolean)
+                .join('  ·  ')}
+            </p>
+            {sharedGroup && <GroupTag group={sharedGroup} />}
+          </div>
         </div>
 
         <div className="flex items-center gap-3">
@@ -139,6 +151,7 @@ export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmou
                 const memberCredit = m.direction === 'credit';
                 const memberNet = memberNets.get(m.id);
                 const refunded = memberNet !== undefined && memberNet !== Number(m.amount);
+                const legGroup = sharedGroup ? null : groupFor?.(m);
                 return (
                   <Link
                     key={m.id}
@@ -147,11 +160,14 @@ export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmou
                   >
                     <div className="flex-1 min-w-0">
                       <p className="text-sm text-foreground truncate">{m.merchant || 'Unknown'}</p>
-                      <p className="text-[10px] uppercase tracking-wide text-muted-foreground mt-0.5 font-mono">
-                        {format(new Date(m.transacted_at), 'MMM d • HH:mm')}
-                        {m.bank_name ? ` • ${m.bank_name}` : ''}
-                        {m.account_last4 ? ` ••${m.account_last4}` : ''}
-                      </p>
+                      <div className="mt-0.5 flex items-center gap-2 min-w-0">
+                        <p className="min-w-0 truncate text-[10px] uppercase tracking-wide text-muted-foreground font-mono">
+                          {format(new Date(m.transacted_at), 'MMM d • HH:mm')}
+                          {m.bank_name ? ` • ${m.bank_name}` : ''}
+                          {m.account_last4 ? ` ••${m.account_last4}` : ''}
+                        </p>
+                        {legGroup && <GroupTag group={legGroup} />}
+                      </div>
                     </div>
                     <div className="text-right">
                       <span

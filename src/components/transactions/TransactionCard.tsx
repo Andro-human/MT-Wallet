@@ -6,6 +6,7 @@ import { cn } from '@/lib/utils';
 import { formatINR } from '@/lib/formatCurrency';
 import { TransactionWithCategory } from '@/types/database';
 import { entityColor } from '@/lib/categoryColors';
+import { GroupTag, type RowGroup } from './GroupTag';
 
 interface TransactionCardProps {
   transaction: TransactionWithCategory;
@@ -22,9 +23,11 @@ interface TransactionCardProps {
   onIconSelect?: () => void;
   /** Whether this row is currently selected (drives the icon's checked state). */
   isSelected?: boolean;
+  /** The group this transaction belongs to, shown as a tag on the metadata line. */
+  group?: RowGroup | null;
 }
 
-export function TransactionCard({ transaction, onClick, index = 0, netAmount, onSwipeApprove, bankDisplay, onIconSelect, isSelected }: TransactionCardProps) {
+export function TransactionCard({ transaction, onClick, index = 0, netAmount, onSwipeApprove, bankDisplay, onIconSelect, isSelected, group }: TransactionCardProps) {
   const isCredit = transaction.direction === 'credit';
   const note = transaction.notes?.trim() || '';
   const category = transaction.categories;
@@ -94,15 +97,18 @@ export function TransactionCard({ transaction, onClick, index = 0, netAmount, on
         )}>
           {note || transaction.merchant || 'Unknown'}
         </p>
-        <p className="mt-1 text-2xs font-mono uppercase tracking-wide text-muted-foreground truncate">
-          {[
-            note ? transaction.merchant || 'Unknown' : null,
-            format(new Date(transaction.transacted_at), 'HH:mm'),
-            bankDisplay,
-          ]
-            .filter(Boolean)
-            .join('  ·  ')}
-        </p>
+        <div className="mt-1 flex items-center gap-2 min-w-0">
+          <p className="min-w-0 text-2xs font-mono uppercase tracking-wide text-muted-foreground truncate">
+            {[
+              note ? transaction.merchant || 'Unknown' : null,
+              format(new Date(transaction.transacted_at), 'HH:mm'),
+              bankDisplay,
+            ]
+              .filter(Boolean)
+              .join('  ·  ')}
+          </p>
+          {group && <GroupTag group={group} />}
+        </div>
       </div>
 
       <div className="flex items-center gap-3">

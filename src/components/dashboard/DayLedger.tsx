@@ -6,6 +6,7 @@ import { formatINR } from '@/lib/formatCurrency';
 import { cn } from '@/lib/utils';
 import { TransactionCard } from '@/components/transactions/TransactionCard';
 import type { DayLedgerRow } from '@/hooks/useDashboardStats';
+import type { RowGroup } from '@/components/transactions/GroupTag';
 import { lookupBankDisplay } from '@/hooks/useBankDisplayMap';
 
 interface DayLedgerProps {
@@ -13,6 +14,7 @@ interface DayLedgerProps {
   bankDisplayMap: Map<string, string>;
   netAmountFor: (txn: { id: string; direction?: string | null; amount: number | string; is_income?: boolean | null }) => number | undefined;
   summaries?: Record<string, string>;
+  groupFor?: (txn: { group_id?: string | null }) => RowGroup | null | undefined;
 }
 
 interface SegTip {
@@ -22,7 +24,7 @@ interface SegTip {
   y: number;
 }
 
-export function DayLedger({ days, bankDisplayMap, netAmountFor, summaries = {} }: DayLedgerProps) {
+export function DayLedger({ days, bankDisplayMap, netAmountFor, summaries = {}, groupFor }: DayLedgerProps) {
   const [open, setOpen] = useState<string | null>(null);
   // One shared tip in fixed position rather than a node per segment: the list
   // scrolls inside its own box, and an absolutely positioned tip would be
@@ -132,6 +134,7 @@ export function DayLedger({ days, bankDisplayMap, netAmountFor, summaries = {} }
                       index={j}
                       netAmount={netAmountFor(txn)}
                       bankDisplay={lookupBankDisplay(bankDisplayMap, txn.bank_name, txn.account_last4)}
+                      group={groupFor?.(txn)}
                     />
                   </Link>
                 ))}

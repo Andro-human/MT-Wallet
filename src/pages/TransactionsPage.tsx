@@ -30,6 +30,8 @@ import { usePotentialDuplicatesList } from '@/hooks/usePotentialDuplicates';
 import { useCombineMaps, useCreateCombine, useUncombine } from '@/hooks/useCombinedTransactions';
 import { CombinedTransactionCard } from '@/components/transactions/CombinedTransactionCard';
 import { makeNetAmountFor } from '@/lib/dayLedger';
+import { allSelected, toggleIds } from '@/lib/selection';
+import { makeGroupFor } from '@/lib/groupLookup';
 import { TransactionWithCategory } from '@/types/database';
 import {
   netAmount as computeNetAmount,
@@ -487,6 +489,9 @@ export default function TransactionsPage() {
   const hasActiveFilters = (dateFilter !== defaultDateFilter) || directionFilter !== 'all' || categoryFilter !== 'all' || groupFilter !== 'all' || ungroupedParam || uncategorizedParam || effectiveSearch || searchInput;
 
   const activeGroup = groups.find(g => g.id === groupFilter);
+
+  // Rows skip the tag when the list is already filtered to one group.
+  const groupFor = useMemo(() => makeGroupFor(activeGroup ? [] : groups), [groups, activeGroup]);
 
   // Multi-select handlers
   const toggleSelectId = (id: string) => {
@@ -1281,9 +1286,25 @@ export default function TransactionsPage() {
                 transition={{ delay: groupIndex * 0.05, duration: 0.3 }}
               >
                 {date !== '_all' && (
-                  <p className="text-2xs text-muted-foreground uppercase tracking-extra-wide font-medium mb-2.5 px-1">
-                    {format(new Date(date), 'EEEE, MMM d')}
-                  </p>
+                  <div className="flex items-center justify-between mb-2.5 px-1">
+                    <p className="text-2xs text-muted-foreground uppercase tracking-extra-wide font-medium">
+                      {format(new Date(date), 'EEEE, MMM d')}
+                    </p>
+                    {isSelectMode && (() => {
+                      const dayIds = units.flatMap((u) =>
+                        u.kind === 'single' ? [u.txn.id] : u.members.map((m) => m.id),
+                      );
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedIds((prev) => toggleIds(prev, dayIds))}
+                          className="-my-3 py-3 pl-3 text-2xs uppercase tracking-extra-wide font-medium text-muted-foreground hover:text-foreground transition-colors"
+                        >
+                          {allSelected(selectedIds, dayIds) ? 'Deselect day' : 'Select day'}
+                        </button>
+                      );
+                    })()}
+                  </div>
                 )}
                 <div className="flex flex-col gap-3">
                   {units.map((unit, i) => {
@@ -1294,6 +1315,7 @@ export default function TransactionsPage() {
                           members={unit.members}
                           index={i}
                           netAmountFor={netAmountFor}
+                          groupFor={groupFor}
                           onUngroup={() => {
                             uncombine.mutate(
                               { combineId: unit.combineId },
@@ -1324,6 +1346,7 @@ export default function TransactionsPage() {
                             transaction={txn}
                             index={i}
                             netAmount={net}
+                            group={groupFor(txn)}
                             bankDisplay={bankDisplay}
                             onIconSelect={() => toggleSelectId(txn.id)}
                             isSelected={isSelected}
@@ -1340,6 +1363,7 @@ export default function TransactionsPage() {
                           transaction={txn}
                           index={i}
                           netAmount={net}
+                          group={groupFor(txn)}
                           bankDisplay={bankDisplay}
                           onSwipeApprove={reviewEnabled ? handleSwipeApprove : undefined}
                           onIconSelect={() => { setIsSelectMode(true); toggleSelectId(txn.id); }}

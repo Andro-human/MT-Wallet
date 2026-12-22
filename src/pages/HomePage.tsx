@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { TrendingDown, TrendingUp, ChevronRight, ChevronDown, ArrowUpRight, ArrowDownRight, Activity } from 'lucide-react';
@@ -22,6 +22,8 @@ import { useMonthlyCeiling } from '@/hooks/useMonthlyCeiling';
 import { BudgetStrip } from '@/components/dashboard/BudgetStrip';
 import { SuggestionsLine } from '@/components/dashboard/SuggestionsLine';
 import { useDaySummaries } from '@/hooks/useDaySummaries';
+import { useTransactionGroups } from '@/hooks/useTransactionGroups';
+import { makeGroupFor } from '@/lib/groupLookup';
 import { cn } from '@/lib/utils';
 
 // Wide figures sitting side by side need a rule between them, not just a gap:
@@ -54,6 +56,8 @@ export default function HomePage() {
   } = useDashboardStats(viewingMonth);
 
   const { data: daySummaries } = useDaySummaries(startOfMonth(viewingMonth), endOfMonth(viewingMonth));
+  const { data: groups = [] } = useTransactionGroups();
+  const groupFor = useMemo(() => makeGroupFor(groups), [groups]);
 
 
   const { refundTotals, refundAllocations, isReady: contextReady } = useFinanceContext();
@@ -302,6 +306,7 @@ export default function HomePage() {
               summaries={daySummaries}
               bankDisplayMap={bankDisplayMap}
               netAmountFor={makeNetAmountFor(contextReady, refundTotals, refundAllocations)}
+              groupFor={groupFor}
             />
           ) : (
             <div className="text-center py-12 text-muted-foreground font-mono text-xs">
