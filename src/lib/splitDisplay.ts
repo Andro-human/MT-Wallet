@@ -1,4 +1,12 @@
-import { activeParts, dominantCategoryId, type PartsByTxn, type Splittable } from '@/lib/splitMath';
+import {
+  activeParts,
+  apportion,
+  dominantCategoryId,
+  toPaise,
+  type PartsByTxn,
+  type SplitPart,
+  type Splittable,
+} from '@/lib/splitMath';
 
 export interface SplitDisplay<C> {
   /** The category holding the most of the transaction. Null when that share has none. */
@@ -23,3 +31,42 @@ export function makeSplitFor<C extends { id: string }>(partsByTxn: PartsByTxn, c
 }
 
 export type RowSplit = SplitDisplay<{ id: string; icon: string; name?: string }>;
+
+export interface PartLine {
+  label: string;
+  categoryId: string | null;
+  /** What was saved for the part. */
+  stored: number;
+  /** What it counts for: less than stored after a refund, and scaled when the
+   *  transaction's amount no longer matches what the parts add up to. */
+  counted: number;
+  entered: boolean;
+}
+
+export interface SplitBreakdown {
+  lines: PartLine[];
+  storedTotal: number;
+  /** The parts no longer add up to the transaction's own amount. */
+  outOfStep: boolean;
+}
+
+/** The parts of a split as the transaction page lists them. `net` is the
+ *  transaction after refunds, `amount` what the bank charged. */
+export function splitBreakdown(parts: SplitPart[], amount: number, net: number): SplitBreakdown {
+  const ordered = [...parts].sort((a, b) => a.position - b.position);
+  const weights = ordered.map((p) => toPaise(p.amount));
+  const storedPaise = weights.reduce((sum, w) => sum + w, 0);
+  const netPaise = Math.max(toPaise(net), 0);
+  const counted = storedPaise > 0 ? apportion(netPaise, weights) : weights;
+  return {
+    lines: ordered.map((p, i) => ({
+      label: p.label,
+      categoryId: p.category_id,
+      stored: weights[i] / 100,
+      counted: counted[i] / 100,
+      entered: p.amount_entered,
+    })),
+    storedTotal: storedPaise / 100,
+    outOfStep: storedPaise !== toPaise(amount),
+  };
+}

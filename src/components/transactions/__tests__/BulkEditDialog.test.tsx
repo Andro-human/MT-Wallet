@@ -9,6 +9,7 @@ const toastMock = vi.fn();
 const updates: { patch: Record<string, unknown>; ids: string[] }[] = [];
 const ruleWrites: unknown[] = [];
 const mappingsMock = vi.fn(() => ({ data: [] as unknown[] }));
+const partsMock = vi.fn(() => ({ data: {} as Record<string, unknown[]> }));
 
 vi.mock('@/hooks/useAuth', () => ({ useAuth: () => ({ user: { id: 'user-1' } }) }));
 vi.mock('@/hooks/use-toast', () => ({ useToast: () => ({ toast: toastMock }) }));
@@ -24,6 +25,7 @@ vi.mock('@/hooks/useTransactionGroups', () => ({
   }),
 }));
 vi.mock('@/hooks/useMerchantMappings', () => ({ useMerchantMappings: () => mappingsMock() }));
+vi.mock('@/hooks/useTransactionParts', () => ({ EMPTY_PARTS: {}, useTransactionParts: () => partsMock() }));
 vi.mock('../CreateGroupDialog', () => ({
   CreateGroupDialog: ({ open, onCreated }: { open: boolean; onCreated: (id: string) => void }) =>
     open ? <button onClick={() => onCreated('g-new')}>Save new group</button> : null,
@@ -92,6 +94,7 @@ describe('BulkEditDialog', () => {
     ruleWrites.length = 0;
     toastMock.mockReset();
     mappingsMock.mockReturnValue({ data: [] });
+    partsMock.mockReturnValue({ data: {} });
   });
 
   it('applies only the chosen fields, per direction, and undo restores each row', async () => {
@@ -183,5 +186,67 @@ describe('BulkEditDialog', () => {
       { update: 'rule-zomato', values: { default_category_id: 'cat-old', default_is_expense: null } },
       { delete: ['new-1'] },
     ]);
+  });
+
+  const twoParts = [
+    { position: 0, label: 'milk', category_id: 'cat-grocery', amount: 780, amount_entered: true },
+    { position: 1, label: 'chips', category_id: 'cat-food', amount: 60, amount_entered: true },
+  ];
+
+  it('leaves a split transaction its categories and still applies the other fields to it', async () => {
+    partsMock.mockReturnValue({ data: { d1: twoParts } });
+    const onApplied = vi.fn();
+    const plain = { ...debit, id: 'd2' };
+    render(wrap(<BulkEditDialog open onOpenChange={() => {}} transactions={[debit, plain]} onApplied={onApplied} />));
+
+    expect(screen.queryByText(/keeps its own categories/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getAllByRole('button', { name: /Keep as is/ })[0]);
+    fireEvent.click(screen.getByText('No category'));
+    expect(screen.getByText('1 split transaction keeps its own categories.')).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /Keep as is/ }));
+    fireEvent.click(screen.getByText('Goa trip'));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to 2' }));
+
+    await waitFor(() => expect(onApplied).toHaveBeenCalled());
+    expect(updates).toEqual([
+      { patch: { group_id: 'g-goa' }, ids: ['d1'] },
+      { patch: { category_id: null, group_id: 'g-goa' }, ids: ['d2'] },
+    ]);
+    expect(toastMock.mock.calls[0][0]).toMatchObject({
+      title: 'Updated 2 transactions',
+      description: '1 split transaction keeps its own categories.',
+    });
+  });
+
+  it('writes nothing when a category is the only change and every row is split', async () => {
+    partsMock.mockReturnValue({ data: { d1: twoParts } });
+    const onApplied = vi.fn();
+    render(wrap(<BulkEditDialog open onOpenChange={() => {}} transactions={[debit]} onApplied={onApplied} />));
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Keep as is/ })[0]);
+    fireEvent.click(screen.getByText('No category'));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to 1' }));
+
+    await waitFor(() => expect(onApplied).toHaveBeenCalled());
+    expect(updates).toEqual([]);
+    expect(toastMock.mock.calls[0][0]).toMatchObject({
+      title: 'Nothing to change',
+      description: '1 split transaction keeps its own categories.',
+    });
+  });
+
+  it('treats parts on a credit as no split at all', async () => {
+    partsMock.mockReturnValue({ data: { c1: twoParts } });
+    const onApplied = vi.fn();
+    render(wrap(<BulkEditDialog open onOpenChange={() => {}} transactions={[credit]} onApplied={onApplied} />));
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Keep as is/ })[0]);
+    fireEvent.click(screen.getByText('Food & Dining'));
+    expect(screen.queryByText(/keeps its own categories/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to 1' }));
+
+    await waitFor(() => expect(onApplied).toHaveBeenCalled());
+    expect(updates).toEqual([{ patch: { category_id: 'cat-food' }, ids: ['c1'] }]);
   });
 });
