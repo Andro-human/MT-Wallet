@@ -1,14 +1,14 @@
-import { useState } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   ArrowLeft, CheckCircle2, AlertCircle, XCircle, Inbox,
   Clock, MessageSquare, ArrowDownCircle, SkipForward,
-  AlertTriangle, ChevronDown, ChevronUp, Plus, Trash2, Loader2
+  AlertTriangle, ChevronDown, ChevronUp, ChevronRight, Plus, Trash2, Loader2
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { AppLayout } from '@/components/layout/AppLayout';
-import { useSyncRun, type SyncRunMessage, type SyncRunDetail } from '@/hooks/useSyncRuns';
+import { useSyncRun, useSyncRunTransactions, type SyncRunMessage, type SyncRunDetail } from '@/hooks/useSyncRuns';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { formatINR, formatMoney } from '@/lib/formatCurrency';
@@ -56,12 +56,22 @@ function MessageCard({
   message,
   detail,
   runId,
+  transactionId,
+  focused = false,
 }: {
   message?: SyncRunMessage;
   detail?: SyncRunDetail;
   runId: string | undefined;
+  /** The transaction this message became, when it still exists. */
+  transactionId?: string;
+  /** Opened from a link to this exact message: start expanded and in view. */
+  focused?: boolean;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(focused);
+  const cardRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (focused) cardRef.current?.scrollIntoView({ block: 'center' });
+  }, [focused]);
   const [reclassifyOpen, setReclassifyOpen] = useState(false);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
   const { toast } = useToast();
@@ -94,7 +104,7 @@ function MessageCard({
   };
 
   return (
-    <div className="glass-card overflow-hidden">
+    <div ref={cardRef} className={cn('glass-card overflow-hidden', focused && 'ring-1 ring-foreground/40')}>
       <button
         onClick={() => setExpanded(!expanded)}
         className="w-full p-4 text-left flex items-start gap-3"
@@ -316,6 +326,18 @@ function MessageCard({
         )}
       </AnimatePresence>
 
+      {transactionId && (
+        <div className="px-4 pb-3 flex justify-end">
+          <Link
+            to={`/transactions/${transactionId}`}
+            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
+          >
+            Open transaction
+            <ChevronRight className="w-4 h-4" />
+          </Link>
+        </div>
+      )}
+
       {message && runId && (
         <AddTransactionDialog
           open={reclassifyOpen}
@@ -358,8 +380,17 @@ export default function SyncRunDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const { data: run, isLoading } = useSyncRun(id);
-  const [activeTab, setActiveTab] = useState<TabType>('overview');
+  const [searchParams] = useSearchParams();
+  const msgParam = searchParams.get('msg');
+  const focusSmsId = msgParam && /^\d+$/.test(msgParam) ? Number(msgParam) : null;
+  const [activeTab, setActiveTab] = useState<TabType>(focusSmsId !== null ? 'messages' : 'overview');
   const [filterStatus, setFilterStatus] = useState<string>('all');
+
+  const insertedSmsIds = useMemo(
+    () => (run?.details ?? []).filter((d) => d.status === 'inserted').map((d) => Number(d.sms_id)),
+    [run?.details],
+  );
+  const { data: transactionBySmsId } = useSyncRunTransactions(run?.id, insertedSmsIds);
 
   if (isLoading) {
     return (
@@ -652,6 +683,8 @@ export default function SyncRunDetailPage() {
                         message={item.message}
                         detail={item.detail}
                         runId={run.id}
+                        transactionId={transactionBySmsId?.get(Number(item.message.id))}
+                        focused={focusSmsId !== null && Number(item.message.id) === focusSmsId}
                       />
                     </motion.div>
                   ))}
@@ -662,7 +695,12 @@ export default function SyncRunDetailPage() {
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ delay: (filteredItems.length + i) * 0.02 }}
                     >
-                      <MessageCard detail={detail} runId={run.id} />
+                      <MessageCard
+                        detail={detail}
+                        runId={run.id}
+                        transactionId={transactionBySmsId?.get(Number(detail.sms_id))}
+                        focused={focusSmsId !== null && Number(detail.sms_id) === focusSmsId}
+                      />
                     </motion.div>
                   ))}
                 </>
