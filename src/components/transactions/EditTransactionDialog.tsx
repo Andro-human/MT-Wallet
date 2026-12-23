@@ -34,6 +34,8 @@ import { ComboboxSelect } from '@/components/ui/ComboboxSelect';
 import { CreateCategoryDialog } from './CreateCategoryDialog';
 import { CreateGroupDialog } from './CreateGroupDialog';
 import { CreateBankAccountDialog } from './CreateBankAccountDialog';
+import { EMPTY_PARTS, useTransactionParts } from '@/hooks/useTransactionParts';
+import { activeParts } from '@/lib/splitMath';
 
 interface EditTransactionDialogProps {
   transaction: TransactionWithCategory;
@@ -52,6 +54,10 @@ export function EditTransactionDialog({
   const { data: bankAccounts = [] } = useBankAccounts();
   const updateMutation = useUpdateTransaction();
   const { user } = useAuth();
+  const { data: partsByTxn = EMPTY_PARTS } = useTransactionParts();
+  // A split transaction's categories live in its parts, so this dialog neither
+  // offers nor writes category_id for one.
+  const isSplit = !!activeParts(transaction, partsByTxn[transaction.id]);
 
   // Raw merchants (with duplicates) for canonical-casing resolution on save.
   const { data: existingMerchants = [] } = useQuery({
@@ -147,7 +153,7 @@ export function EditTransactionDialog({
         transacted_at: transactedAt.toISOString(),
         bank_name: bankName || null,
         account_last4: accountLast4 || null,
-        category_id: categoryId === 'none' ? null : categoryId,
+        ...(isSplit ? {} : { category_id: categoryId === 'none' ? null : categoryId }),
         group_id: groupId === 'none' ? null : groupId,
       };
       if (directionChanged) {
@@ -259,16 +265,23 @@ export function EditTransactionDialog({
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <Label className="text-sm text-muted-foreground">Category</Label>
-                <button
-                  type="button"
-                  onClick={() => setShowCreateCategory(true)}
-                  className="text-xs text-primary hover:underline flex items-center gap-1"
-                >
-                  <Plus className="w-3 h-3" />
-                  New
-                </button>
+                {!isSplit && (
+                  <button
+                    type="button"
+                    onClick={() => setShowCreateCategory(true)}
+                    className="text-xs text-primary hover:underline flex items-center gap-1"
+                  >
+                    <Plus className="w-3 h-3" />
+                    New
+                  </button>
+                )}
               </div>
-              <Select value={categoryId} onValueChange={setCategoryId}>
+              {isSplit && (
+                <p className="text-xs text-muted-foreground">
+                  This transaction is split. Change its categories from Edit split.
+                </p>
+              )}
+              <Select value={categoryId} onValueChange={setCategoryId} disabled={isSplit}>
                 <SelectTrigger className="bg-muted/30 border-border/50 rounded-xl">
                   <SelectValue />
                 </SelectTrigger>

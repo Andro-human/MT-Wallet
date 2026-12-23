@@ -1,7 +1,7 @@
 import { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
-import { ArrowLeft, MessageSquare, TrendingUp, TrendingDown, ChevronRight, Folder, MoreVertical, RefreshCw, Sliders, Pencil, Trash2, Wallet, Copy, AlertTriangle, Link2, Repeat, HandCoins, Sparkles } from 'lucide-react';
+import { ArrowLeft, MessageSquare, TrendingUp, TrendingDown, ChevronRight, Folder, MoreVertical, RefreshCw, Sliders, Pencil, Trash2, Wallet, Copy, AlertTriangle, Link2, Repeat, HandCoins, Sparkles, Split } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { useTransaction, useUpdateTransaction } from '@/hooks/useTransactions';
 import { useSyncRunForMessage } from '@/hooks/useSyncRuns';
@@ -36,6 +36,14 @@ import { InlineDateField } from '@/components/transactions/InlineDateField';
 import { CreditKindControl, creditKindOf, type CreditKind } from '@/components/transactions/CreditKindControl';
 import { entityColor } from '@/lib/categoryColors';
 import { visibleGroups } from '@/lib/visibleGroups';
+import { EMPTY_PARTS, useTransactionParts } from '@/hooks/useTransactionParts';
+import { useSetTransactionParts } from '@/hooks/useSetTransactionParts';
+import { useSplitFor } from '@/hooks/useSplitFor';
+import { activeParts, toPaise } from '@/lib/splitMath';
+import { noteParts } from '@/lib/splitEditor';
+import { SplitCard } from '@/components/transactions/SplitCard';
+import { SplitTransactionDialog } from '@/components/transactions/SplitTransactionDialog';
+import { ToastAction } from '@/components/ui/toast';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -68,6 +76,16 @@ export default function TransactionDetailPage() {
 
   const transactionGroup = groups.find(g => g.id === (transaction as any)?.group_id);
 
+  const { data: partsByTxn = EMPTY_PARTS, isLoading: partsLoading } = useTransactionParts();
+  const setParts = useSetTransactionParts();
+  const splitFor = useSplitFor();
+  const [splitOpen, setSplitOpen] = useState(false);
+  const savedParts = id ? partsByTxn[id] : undefined;
+  const splitParts = useMemo(
+    () => (transaction ? activeParts(transaction, savedParts) : null),
+    [transaction, savedParts],
+  );
+
   const [editingNotes, setEditingNotes] = useState(false);
   const [notes, setNotes] = useState('');
   const [editDialogOpen, setEditDialogOpen] = useState(false);
@@ -92,11 +110,11 @@ export default function TransactionDetailPage() {
 
   const suggestedCategory = useMemo(() => {
     const slug = enrichment?.category_suggestion;
-    if (!slug || !transaction) return null;
+    if (!slug || !transaction || splitParts) return null;
     const cat = categories.find((c) => c.slug === slug);
     if (!cat || cat.id === transaction.category_id) return null;
     return cat;
-  }, [enrichment, categories, transaction]);
+  }, [enrichment, categories, transaction, splitParts]);
 
   const clearSuggestion = async () => {
     if (!transaction || !enrichment) return;
@@ -218,6 +236,49 @@ export default function TransactionDetailPage() {
   }
 
   const isCredit = transaction.direction === 'credit';
+
+  // A split transaction is drawn from its parts. Its own category_id is only a
+  // courtesy for readers that do not know about parts, and can be stale.
+  const shownCategory = splitParts ? splitFor(transaction)?.category ?? null : transaction.categories;
+  const noteItems = noteParts(transaction.notes);
+  const splitLabel =
+    noteItems.length >= 2 && (transaction.notes ?? '').includes('+') ? `Split into ${noteItems.length} parts` : 'Split';
+
+  const removeSplit = async () => {
+    const previous = [...(savedParts ?? [])].sort((a, b) => a.position - b.position);
+    // Offered only where the save would be accepted: not on a credit, and not
+    // when the parts no longer add up to the amount.
+    const restorable =
+      !isCredit && previous.reduce((sum, p) => sum + toPaise(p.amount), 0) === toPaise(transaction.amount);
+    try {
+      await setParts.mutateAsync({ transactionId: transaction.id, parts: [] });
+      toast({
+        title: 'Split removed',
+        action: restorable ? (
+          <ToastAction
+            altText="Undo"
+            onClick={() =>
+              setParts
+                .mutateAsync({
+                  transactionId: transaction.id,
+                  parts: previous.map((p) => ({
+                    label: p.label,
+                    category_id: p.category_id,
+                    amount: (toPaise(p.amount) / 100).toFixed(2),
+                    amount_entered: p.amount_entered,
+                  })),
+                })
+                .catch(() => toast({ title: 'Could not restore the split', variant: 'destructive' }))
+            }
+          >
+            Undo
+          </ToastAction>
+        ) : undefined,
+      });
+    } catch {
+      toast({ title: 'Could not remove the split', variant: 'destructive' });
+    }
+  };
 
   const handleNotesSubmit = async () => {
     try {
@@ -514,15 +575,15 @@ export default function TransactionDetailPage() {
           
           {/* Amount with category emoji - inline editable */}
           <div className="flex items-center gap-3">
-            {transaction.categories && (
+            {shownCategory && (
               <div
                 className="w-12 h-12 flex items-center justify-center rounded-xl text-xl"
                 style={{
-                  backgroundColor: `${entityColor(transaction.category_id)}18`,
-                  boxShadow: `0 0 0 1px ${entityColor(transaction.category_id)}20 inset`,
+                  backgroundColor: `${entityColor(shownCategory.id)}18`,
+                  boxShadow: `0 0 0 1px ${entityColor(shownCategory.id)}20 inset`,
                 }}
               >
-                {transaction.categories.icon}
+                {shownCategory.icon}
               </div>
             )}
             <div className={cn(
@@ -721,44 +782,80 @@ export default function TransactionDetailPage() {
           </div>
         </motion.div>
 
-        {/* Category - inline editable */}
+        {/* Category: the picker, or the parts when the transaction is split */}
         <motion.div
           initial={{ opacity: 0, y: 16 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ delay: 0.1, duration: 0.4, ease: [0.16, 1, 0.3, 1] }}
-          className="glass-card p-5"
         >
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              {transaction.categories && (
-                <div
-                  className="w-10 h-10 flex items-center justify-center rounded-xl text-base"
-                  style={{
-                    backgroundColor: `${entityColor(transaction.category_id)}18`,
-                    boxShadow: `0 0 0 1px ${entityColor(transaction.category_id)}20 inset`,
-                  }}
+          {splitParts ? (
+            <SplitCard
+              parts={splitParts}
+              amount={Number(transaction.amount)}
+              net={netAmount}
+              categories={categories}
+              onEdit={() => setSplitOpen(true)}
+              onRemove={removeSplit}
+              busy={setParts.isPending}
+            />
+          ) : (
+            <div className="glass-card p-5">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  {transaction.categories && (
+                    <div
+                      className="w-10 h-10 flex items-center justify-center rounded-xl text-base"
+                      style={{
+                        backgroundColor: `${entityColor(transaction.category_id)}18`,
+                        boxShadow: `0 0 0 1px ${entityColor(transaction.category_id)}20 inset`,
+                      }}
+                    >
+                      {transaction.categories.icon}
+                    </div>
+                  )}
+                  <div>
+                    <span className="text-sm font-semibold text-foreground block">Category</span>
+                    <InlineSelectField
+                      value={transaction.category_id || 'none'}
+                      displayValue={transaction.categories?.name}
+                      onSave={(value) => handleUpdateField('category_id', value)}
+                      options={categoryOptions}
+                      emptyLabel="No category"
+                      className="text-sm text-muted-foreground"
+                    />
+                  </div>
+                </div>
+                {transaction.category_id && (
+                  <Link to={`/transactions?category=${transaction.category_id}`}>
+                    <ChevronRight className="w-5 h-5 text-muted-foreground hover:text-foreground transition-colors" />
+                  </Link>
+                )}
+              </div>
+              {!isCredit && !partsLoading && (
+                <button
+                  type="button"
+                  onClick={() => setSplitOpen(true)}
+                  className="mt-4 flex w-full items-center gap-2 border-t border-border/50 pt-3 text-xs text-muted-foreground transition-colors hover:text-foreground"
                 >
-                  {transaction.categories.icon}
+                  <Split className="w-3.5 h-3.5" />
+                  {splitLabel}
+                </button>
+              )}
+              {isCredit && savedParts && savedParts.length > 0 && (
+                <div className="mt-4 flex items-center justify-between gap-3 border-t border-border/50 pt-3 text-xs text-muted-foreground">
+                  <span>A split saved on this transaction is ignored while it is a credit.</span>
+                  <button
+                    type="button"
+                    onClick={removeSplit}
+                    disabled={setParts.isPending}
+                    className="shrink-0 underline underline-offset-4 decoration-border transition-colors hover:text-foreground"
+                  >
+                    Remove split
+                  </button>
                 </div>
               )}
-              <div>
-                <span className="text-sm font-semibold text-foreground block">Category</span>
-                <InlineSelectField
-                  value={transaction.category_id || 'none'}
-                  displayValue={transaction.categories?.name}
-                  onSave={(value) => handleUpdateField('category_id', value)}
-                  options={categoryOptions}
-                  emptyLabel="No category"
-                  className="text-sm text-muted-foreground"
-                />
-              </div>
             </div>
-            {transaction.category_id && (
-              <Link to={`/transactions?category=${transaction.category_id}`}>
-                <ChevronRight className="w-5 h-5 text-muted-foreground hover:text-foreground transition-colors" />
-              </Link>
-            )}
-          </div>
+          )}
         </motion.div>
 
         {/* Merchant - clickable to filter */}
@@ -957,6 +1054,10 @@ export default function TransactionDetailPage() {
         open={editDialogOpen}
         onOpenChange={setEditDialogOpen}
       />
+
+      {!isCredit && (
+        <SplitTransactionDialog open={splitOpen} onOpenChange={setSplitOpen} transaction={transaction} />
+      )}
 
       {/* Create-new-group flow, triggered from the inline Group picker */}
       <CreateGroupDialog

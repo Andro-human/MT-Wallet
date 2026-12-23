@@ -17,7 +17,7 @@ function matchesNumericSearch(txn: TransactionWithCategory, term: string): boole
   );
 }
 
-export function useTransactions(filters?: {
+export interface TransactionFilters {
   startDate?: Date;
   endDate?: Date;
   categoryId?: string;
@@ -29,7 +29,23 @@ export function useTransactions(filters?: {
   uncategorized?: boolean;
   bankName?: string;
   accountLast4?: string;
-}) {
+  /** With a category or uncategorised filter: transactions to list whatever
+   *  their own category says, because one of their parts is in that category.
+   *  Every other filter still applies to them. */
+  splitIds?: string[];
+}
+
+// A request line holds about 200 ids before the gateway refuses it.
+const IDS_PER_REQUEST = 100;
+const PAGE_SIZE = 1000;
+
+const newestFirst = (a: TransactionWithCategory, b: TransactionWithCategory) => {
+  const at = new Date(b.transacted_at).getTime() - new Date(a.transacted_at).getTime();
+  if (at !== 0) return at;
+  return a.id < b.id ? 1 : a.id > b.id ? -1 : 0;
+};
+
+export function useTransactions(filters?: TransactionFilters, options?: { enabled?: boolean }) {
   const { user } = useAuth();
 
   return useQuery({
@@ -51,107 +67,128 @@ export function useTransactions(filters?: {
         aliases = (aliasData ?? []) as BankAccountAlias[];
       }
 
-      let query = supabase
-        .from('transactions')
-        .select(`
-          *,
-          categories (*)
-        `)
-        .eq('user_id', user.id)
-        .order('transacted_at', { ascending: false })
-        // Tiebreaker so pagination is stable when multiple rows share transacted_at.
-        .order('id', { ascending: false });
-
-      if (filters?.startDate) {
-        query = query.gte('transacted_at', filters.startDate.toISOString());
-      }
-      if (filters?.endDate) {
-        query = query.lte('transacted_at', filters.endDate.toISOString());
-      }
-      if (filters?.categoryId) {
-        query = query.eq('category_id', filters.categoryId);
-      }
-      if (filters?.direction) {
-        query = query.eq('direction', filters.direction);
-      }
       const rawSearch = filters?.search?.trim();
       const isNumericSearch =
         !!rawSearch && /^[\d,.\s]+$/.test(rawSearch) && /\d/.test(rawSearch);
-      if (rawSearch && !isNumericSearch) {
-        const escaped = escapePostgRESTValue(rawSearch);
-        query = query.or(`merchant.ilike.%${escaped}%,notes.ilike.%${escaped}%`);
-      }
-      // Numeric terms are matched client-side (see matchesNumericSearch) after fetch.
-      if (filters?.groupId) {
-        query = query.eq('group_id', filters.groupId);
-      }
-      if (filters?.ungrouped) {
-        query = query.is('group_id', null);
-      }
-      if (filters?.uncategorized) {
-        query = query.is('category_id', null);
-      }
 
-      // Bank account filter — alias-aware
-      if (isBankFiltered) {
-        // Build an OR condition that matches the target account + all aliased source accounts
-        const bankName = filters?.bankName ?? '';
-        const accountLast4 = filters?.accountLast4 ?? '';
+      const filtersByCategory = !!filters?.categoryId || !!filters?.uncategorized;
 
-        const conditions: string[] = [];
+      // `ownCategory` false leaves the category filter off, for rows chosen by id.
+      const build = (ownCategory: boolean) => {
+        let query = supabase
+          .from('transactions')
+          .select(`
+            *,
+            categories (*)
+          `)
+          .eq('user_id', user.id)
+          .order('transacted_at', { ascending: false })
+          // Tiebreaker so pagination is stable when multiple rows share transacted_at.
+          .order('id', { ascending: false });
 
-        // Target account itself
-        const targetParts: string[] = [];
-        if (bankName) targetParts.push(`bank_name.eq.${escapePostgRESTValue(bankName)}`);
-        if (accountLast4) targetParts.push(`account_last4.eq.${escapePostgRESTValue(accountLast4)}`);
-        if (targetParts.length > 0) {
-          conditions.push(`and(${targetParts.join(',')})`);
+        if (filters?.startDate) {
+          query = query.gte('transacted_at', filters.startDate.toISOString());
+        }
+        if (filters?.endDate) {
+          query = query.lte('transacted_at', filters.endDate.toISOString());
+        }
+        if (ownCategory && filters?.categoryId) {
+          query = query.eq('category_id', filters.categoryId);
+        }
+        if (filters?.direction) {
+          query = query.eq('direction', filters.direction);
+        }
+        if (rawSearch && !isNumericSearch) {
+          const escaped = escapePostgRESTValue(rawSearch);
+          query = query.or(`merchant.ilike.%${escaped}%,notes.ilike.%${escaped}%`);
+        }
+        // Numeric terms are matched client-side (see matchesNumericSearch) after fetch.
+        if (filters?.groupId) {
+          query = query.eq('group_id', filters.groupId);
+        }
+        if (filters?.ungrouped) {
+          query = query.is('group_id', null);
+        }
+        if (ownCategory && filters?.uncategorized) {
+          query = query.is('category_id', null);
         }
 
-        // Aliased source accounts
-        for (const alias of aliases) {
-          const parts: string[] = [];
-          if (alias.source_bank_name) {
-            parts.push(`bank_name.eq.${escapePostgRESTValue(alias.source_bank_name)}`);
-          } else {
-            parts.push(`bank_name.is.null`);
+        // Bank account filter — alias-aware
+        if (isBankFiltered) {
+          // Build an OR condition that matches the target account + all aliased source accounts
+          const bankName = filters?.bankName ?? '';
+          const accountLast4 = filters?.accountLast4 ?? '';
+
+          const conditions: string[] = [];
+
+          // Target account itself
+          const targetParts: string[] = [];
+          if (bankName) targetParts.push(`bank_name.eq.${escapePostgRESTValue(bankName)}`);
+          if (accountLast4) targetParts.push(`account_last4.eq.${escapePostgRESTValue(accountLast4)}`);
+          if (targetParts.length > 0) {
+            conditions.push(`and(${targetParts.join(',')})`);
           }
-          if (alias.source_account_last4) {
-            parts.push(`account_last4.eq.${escapePostgRESTValue(alias.source_account_last4)}`);
-          } else {
-            parts.push(`account_last4.is.null`);
+
+          // Aliased source accounts
+          for (const alias of aliases) {
+            const parts: string[] = [];
+            if (alias.source_bank_name) {
+              parts.push(`bank_name.eq.${escapePostgRESTValue(alias.source_bank_name)}`);
+            } else {
+              parts.push(`bank_name.is.null`);
+            }
+            if (alias.source_account_last4) {
+              parts.push(`account_last4.eq.${escapePostgRESTValue(alias.source_account_last4)}`);
+            } else {
+              parts.push(`account_last4.is.null`);
+            }
+            conditions.push(`and(${parts.join(',')})`);
           }
-          conditions.push(`and(${parts.join(',')})`);
+
+          if (conditions.length > 0) {
+            query = query.or(conditions.join(','));
+          }
         }
 
-        if (conditions.length > 0) {
-          query = query.or(conditions.join(','));
-        }
-      }
+        return query;
+      };
 
-      // Caller-bounded result: honor the limit in one shot, no pagination needed.
+      const rows: TransactionWithCategory[] = [];
       if (filters?.limit) {
-        const { data, error } = await query.limit(filters.limit);
+        // Caller-bounded result: honor the limit in one shot, no pagination needed.
+        const { data, error } = await build(true).limit(filters.limit);
         if (error) throw error;
-        const rows = data as TransactionWithCategory[];
-        return isNumericSearch ? rows.filter((r) => matchesNumericSearch(r, rawSearch!)) : rows;
+        rows.push(...(data as TransactionWithCategory[]));
+      } else {
+        // Otherwise paginate around Supabase's default 1000-row cap. Each .range()
+        // call produces a new request reusing the built filter chain. Stop when a
+        // page comes back short.
+        const query = build(true);
+        for (let from = 0; ; from += PAGE_SIZE) {
+          const { data, error } = await query.range(from, from + PAGE_SIZE - 1);
+          if (error) throw error;
+          if (!data || data.length === 0) break;
+          rows.push(...(data as TransactionWithCategory[]));
+          if (data.length < PAGE_SIZE) break;
+        }
       }
 
-      // Otherwise paginate around Supabase's default 1000-row cap. Each .range()
-      // call produces a new request reusing the built filter chain. Stop when a
-      // page comes back short.
-      const PAGE_SIZE = 1000;
-      const all: TransactionWithCategory[] = [];
-      for (let from = 0; ; from += PAGE_SIZE) {
-        const { data, error } = await query.range(from, from + PAGE_SIZE - 1);
-        if (error) throw error;
-        if (!data || data.length === 0) break;
-        all.push(...(data as TransactionWithCategory[]));
-        if (data.length < PAGE_SIZE) break;
+      const splitIds = filtersByCategory ? filters?.splitIds ?? [] : [];
+      let merged = rows;
+      if (splitIds.length > 0) {
+        const byId = new Map(rows.map((r) => [r.id, r]));
+        for (let from = 0; from < splitIds.length; from += IDS_PER_REQUEST) {
+          const { data, error } = await build(false).in('id', splitIds.slice(from, from + IDS_PER_REQUEST));
+          if (error) throw error;
+          for (const row of (data ?? []) as TransactionWithCategory[]) byId.set(row.id, row);
+        }
+        merged = [...byId.values()].sort(newestFirst);
+        if (filters?.limit) merged = merged.slice(0, filters.limit);
       }
-      return isNumericSearch ? all.filter((r) => matchesNumericSearch(r, rawSearch!)) : all;
+
+      return isNumericSearch ? merged.filter((r) => matchesNumericSearch(r, rawSearch!)) : merged;
     },
-    enabled: !!user,
+    enabled: !!user && (options?.enabled ?? true),
   });
 }
 

@@ -8,7 +8,9 @@ import { useCategories } from '@/hooks/useCategories';
 import { useTransactionGroups } from '@/hooks/useTransactionGroups';
 import { useMerchantMappings } from '@/hooks/useMerchantMappings';
 import { visibleGroups } from '@/lib/visibleGroups';
-import { batchByPatch, isEmptyEdit, patchFor, previousFor, type BulkEdit, type BulkEditTxn, type TxnPatch } from '@/lib/bulkEdit';
+import { batchByPatch, editFor, isEmptyEdit, patchFor, previousFor, type BulkEdit, type BulkEditTxn, type TxnPatch } from '@/lib/bulkEdit';
+import { EMPTY_PARTS, useTransactionParts } from '@/hooks/useTransactionParts';
+import { activeParts } from '@/lib/splitMath';
 import { canRemember, proposeRules, type RuleProposal } from '@/lib/bulkRules';
 import { cn } from '@/lib/utils';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -34,6 +36,11 @@ const COUNTED_OPTIONS: Array<{ value: Counted; label: string }> = [
   { value: 'counted', label: 'Counted' },
   { value: 'not', label: 'Not counted' },
 ];
+
+const splitKeptNote = (count: number) =>
+  count === 1
+    ? '1 split transaction keeps its own categories.'
+    : `${count} split transactions keep their own categories.`;
 
 async function applyPatches(items: { id: string; patch: TxnPatch }[], userId: string) {
   for (const { patch, ids } of batchByPatch(items)) {
@@ -62,6 +69,11 @@ export function BulkEditDialog({ open, onOpenChange, transactions, onApplied }: 
   const { data: categories = [] } = useCategories();
   const { data: groups = [] } = useTransactionGroups();
   const { data: mappings = [] } = useMerchantMappings();
+  const { data: partsByTxn = EMPTY_PARTS } = useTransactionParts();
+  const splitIds = useMemo(
+    () => new Set(transactions.filter((t) => activeParts(t, partsByTxn[t.id])).map((t) => t.id)),
+    [transactions, partsByTxn],
+  );
 
   const [categoryId, setCategoryId] = useState(KEEP);
   const [groupId, setGroupId] = useState(KEEP);
@@ -132,9 +144,18 @@ export function BulkEditDialog({ open, onOpenChange, transactions, onApplied }: 
 
   const handleApply = async () => {
     if (!user || n === 0 || isEmptyEdit(edit)) return;
-    const changes = transactions.map((t) => ({ txn: t, patch: patchFor(t, edit) }));
+    const changes = transactions
+      .map((t) => ({ txn: t, patch: patchFor(t, editFor(edit, splitIds.has(t.id))) }))
+      .filter(({ patch }) => Object.keys(patch).length > 0);
     const undo = changes.map(({ txn, patch }) => ({ id: txn.id, patch: previousFor(txn, patch) }));
     const userId = user.id;
+    const changed = changes.length;
+    const keptSplit = edit.categoryId !== undefined ? splitIds.size : 0;
+    if (changed === 0) {
+      toast({ title: 'Nothing to change', description: splitKeptNote(keptSplit) });
+      finish();
+      return;
+    }
 
     const ruleProposals = rememberRules && canRemember(edit) ? proposeRules(transactions, edit, mappings) : [];
 
@@ -145,7 +166,8 @@ export function BulkEditDialog({ open, onOpenChange, transactions, onApplied }: 
       if (ruleProposals.length > 0) setProposals(ruleProposals);
       else finish();
       toast({
-        title: `Updated ${n} transaction${n === 1 ? '' : 's'}`,
+        title: `Updated ${changed} transaction${changed === 1 ? '' : 's'}`,
+        description: keptSplit > 0 ? splitKeptNote(keptSplit) : undefined,
         action: (
           <ToastAction
             altText="Undo"
@@ -201,6 +223,9 @@ export function BulkEditDialog({ open, onOpenChange, transactions, onApplied }: 
                   </button>
                 </div>
                 <SearchableSelect value={categoryId} onValueChange={setCategoryId} options={categoryOptions} />
+                {categoryId !== KEEP && splitIds.size > 0 && (
+                  <p className="text-xs text-muted-foreground">{splitKeptNote(splitIds.size)}</p>
+                )}
               </div>
 
               <div className="space-y-2">
