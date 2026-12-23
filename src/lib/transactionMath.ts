@@ -150,11 +150,14 @@ export function categoryChartData(
   categories: Array<{ id: string; name: string; color: string; icon: string }>,
   partsByTxn: PartsByTxn,
   topN: number = FOLD_DONUT,
+  /** Chart this category alone, leaving out what the transactions spent elsewhere. */
+  only?: string,
 ): CategoryChartSlice[] {
   const byCat = spentByCategory(txns, refundTotals, duplicateExcludeIds, partsByTxn);
   const catMap = new Map(categories.map((c) => [c.id, c]));
 
   const sorted = Object.entries(byCat)
+    .filter(([catId]) => only === undefined || catId === only)
     .map(([catId, value]) => ({
       catId,
       value,

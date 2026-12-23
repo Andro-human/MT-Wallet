@@ -16,12 +16,14 @@ interface CombinedTransactionCardProps {
   onUngroup?: () => void;
   /** Refund-adjusted amount for a member, or undefined when no refund link touches it. */
   netAmountFor?: (txn: TransactionWithCategory) => number | undefined;
+  /** In a category view, the whole a member's amount is a share of. */
+  shareOfFor?: (txn: TransactionWithCategory) => number | undefined;
   groupFor?: (txn: TransactionWithCategory) => RowGroup | null | undefined;
   splitFor?: (txn: TransactionWithCategory) => RowSplit | null;
 }
 
 // Display-only: the member rows are the real records; aggregates count them individually.
-export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmountFor, groupFor, splitFor }: CombinedTransactionCardProps) {
+export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmountFor, shareOfFor, groupFor, splitFor }: CombinedTransactionCardProps) {
   const [expanded, setExpanded] = useState(false);
 
   // One tag on the parent when every leg shares a group; otherwise each leg shows its own.
@@ -153,7 +155,8 @@ export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmou
               {members.map((m) => {
                 const memberCredit = m.direction === 'credit';
                 const memberNet = memberNets.get(m.id);
-                const refunded = memberNet !== undefined && memberNet !== Number(m.amount);
+                const shareOf = shareOfFor?.(m);
+                const refunded = shareOf === undefined && memberNet !== undefined && memberNet !== Number(m.amount);
                 const legGroup = sharedGroup ? null : groupFor?.(m);
                 return (
                   <Link
@@ -187,6 +190,9 @@ export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmou
                         <p className="text-[10px] text-muted-foreground line-through font-mono">
                           ₹{formatINR(Number(m.amount)).replace('₹', '')}
                         </p>
+                      )}
+                      {shareOf !== undefined && (
+                        <p className="text-[10px] text-muted-foreground font-mono">of {formatINR(shareOf)}</p>
                       )}
                     </div>
                   </Link>

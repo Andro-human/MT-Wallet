@@ -21,7 +21,7 @@ import { ActivitySummary } from '@/components/transactions/ActivitySummary';
 import { AddTransactionDialog } from '@/components/transactions/AddTransactionDialog';
 import { DuplicateSuggestionsCard } from '@/components/transactions/DuplicateSuggestionsCard';
 import { SpendingDonut } from '@/components/dashboard/SpendingDonut';
-import { useTransactions } from '@/hooks/useTransactions';
+import { useActivityTransactions } from '@/hooks/useActivityTransactions';
 import { useCategories } from '@/hooks/useCategories';
 import { useTransactionGroups } from '@/hooks/useTransactionGroups';
 import { useBankAccounts } from '@/hooks/useBankAccounts';
@@ -30,6 +30,7 @@ import { usePotentialDuplicatesList } from '@/hooks/usePotentialDuplicates';
 import { useCombineMaps, useCreateCombine, useUncombine } from '@/hooks/useCombinedTransactions';
 import { CombinedTransactionCard } from '@/components/transactions/CombinedTransactionCard';
 import { makeNetAmountFor } from '@/lib/dayLedger';
+import { makeShareFor } from '@/lib/categoryView';
 import { allSelected, toggleIds } from '@/lib/selection';
 import { makeGroupFor } from '@/lib/groupLookup';
 import { useSplitFor } from '@/hooks/useSplitFor';
@@ -38,6 +39,7 @@ import {
   netAmount as computeNetAmount,
   creditNet,
   sumSpent,
+  spentByCategory,
   sumIncome,
   categoryChartData,
   classifyTransaction,
@@ -231,7 +233,7 @@ export default function TransactionsPage() {
 
   const canGoNextMonth = viewingMonth ? !isSameMonth(viewingMonth, new Date()) : false;
 
-  const { data: transactions = [], isLoading, refetch } = useTransactions({
+  const { transactions, categoryKey, isLoading } = useActivityTransactions({
     ...dateRange,
     categoryId: categoryFilter !== 'all' ? categoryFilter : undefined,
     direction: (directionFilter !== 'all' ? directionFilter : undefined) as 'credit' | 'debit' | undefined,
@@ -251,12 +253,21 @@ export default function TransactionsPage() {
     return transactions; // already sorted by date from query
   }, [transactions, sortMode]);
 
-  const { refundTotals, refundAllocations, duplicateExcludeIds, isReady: financeReady } = useFinanceContext();
+  const { refundTotals, refundAllocations, duplicateExcludeIds, partsByTxn, isReady: financeReady } = useFinanceContext();
   const isRefundReady = financeReady;
   const netAmountFor = useMemo(
     () => makeNetAmountFor(financeReady, refundTotals, refundAllocations),
     [financeReady, refundTotals, refundAllocations],
   );
+  const shareFor = useMemo(
+    () => makeShareFor(categoryKey, partsByTxn, refundTotals),
+    [categoryKey, partsByTxn, refundTotals],
+  );
+  const shownAmountFor = useCallback(
+    (txn: TransactionWithCategory) => shareFor(txn)?.amount ?? netAmountFor(txn),
+    [shareFor, netAmountFor],
+  );
+  const shareOfFor = useCallback((txn: TransactionWithCategory) => shareFor(txn)?.of, [shareFor]);
 
   // '1' = hidden (default). Presentation only; Insights/Home already exclude these.
   const [hideDuplicates, setHideDuplicates] = useParamState('hideDup', '1');
@@ -403,9 +414,10 @@ export default function TransactionsPage() {
       // Sort on the effective amount (refund-netted), not the raw one, so the
       // order matches the figures shown on the rows.
       const netOf = (m: TransactionWithCategory) =>
-        m.direction !== 'credit'
+        shareFor(m)?.amount ??
+        (m.direction !== 'credit'
           ? computeNetAmount(m as any, refundTotals)
-          : creditNet(m as any, refundAllocations);
+          : creditNet(m as any, refundAllocations));
       const value = (u: DisplayUnit) =>
         u.kind === 'single' ? netOf(u.txn) : u.members.reduce((s, m) => s + netOf(m), 0);
       return { _all: [...visibleUnits].sort((a, b) => value(b) - value(a)) };
@@ -418,7 +430,7 @@ export default function TransactionsPage() {
     }
     return grouped;
   }, [sortedTransactions, sortMode, isInboxMode, isSelectMode, combineByTxnId, membersByCombineId,
-      financeReady, duplicateExcludeIds, refundTotals, refundAllocations,
+      financeReady, duplicateExcludeIds, refundTotals, refundAllocations, shareFor,
       hideDuplicates, hideRefunded, hideNonCounted]);
 
   // Count of real transactions actually shown (combined units count their legs).
@@ -850,6 +862,7 @@ export default function TransactionsPage() {
             transactions={transactions}
             categories={categories}
             refundTotals={refundTotals}
+            categoryKey={categoryKey}
           />
         )}
 
@@ -1316,7 +1329,8 @@ export default function TransactionsPage() {
                           key={unit.combineId}
                           members={unit.members}
                           index={i}
-                          netAmountFor={netAmountFor}
+                          netAmountFor={shownAmountFor}
+                          shareOfFor={shareOfFor}
                           groupFor={groupFor}
                           splitFor={splitFor}
                           onUngroup={() => {
@@ -1333,7 +1347,8 @@ export default function TransactionsPage() {
                       );
                     }
                     const txn = unit.txn;
-                    const net = netAmountFor(txn);
+                    const net = shownAmountFor(txn);
+                    const shareOf = shareOfFor(txn);
                     const bankDisplay = lookupBankDisplay(bankDisplayMap, txn.bank_name, txn.account_last4);
                     const isSelected = selectedIds.has(txn.id);
 
@@ -1349,6 +1364,7 @@ export default function TransactionsPage() {
                             transaction={txn}
                             index={i}
                             netAmount={net}
+                            shareOf={shareOf}
                             group={groupFor(txn)}
                             split={splitFor(txn)}
                             bankDisplay={bankDisplay}
@@ -1367,6 +1383,7 @@ export default function TransactionsPage() {
                           transaction={txn}
                           index={i}
                           netAmount={net}
+                          shareOf={shareOf}
                           group={groupFor(txn)}
                           split={splitFor(txn)}
                           bankDisplay={bankDisplay}
@@ -1438,16 +1455,21 @@ export default function TransactionsPage() {
 function FilteredViewSummary({
   transactions,
   categories,
-  refundTotals = {}
+  refundTotals = {},
+  categoryKey = null,
 }: {
   transactions: any[];
   categories: any[];
   refundTotals?: Record<string, number>;
+  /** Set in a category's view: Spent and the donut are that category's shares only. */
+  categoryKey?: string | null;
 }) {
   const { duplicateExcludeIds, refundAllocations, partsByTxn } = useFinanceContext();
 
   const stats = useMemo(() => {
-    const totalSpent = sumSpent(transactions, refundTotals, duplicateExcludeIds);
+    const totalSpent = categoryKey
+      ? spentByCategory(transactions, refundTotals, duplicateExcludeIds, partsByTxn)[categoryKey] ?? 0
+      : sumSpent(transactions, refundTotals, duplicateExcludeIds);
     const totalIncome = sumIncome(transactions, duplicateExcludeIds, refundAllocations);
     const txnCount = transactions.filter((t: any) => !duplicateExcludeIds.has(t.id)).length;
     const donutData = categoryChartData(
@@ -1457,10 +1479,11 @@ function FilteredViewSummary({
       categories,
       partsByTxn,
       Infinity as any,
+      categoryKey ?? undefined,
     );
 
     return { totalSpent, totalIncome, txnCount, donutData };
-  }, [transactions, categories, refundTotals, duplicateExcludeIds, refundAllocations, partsByTxn]);
+  }, [transactions, categories, refundTotals, duplicateExcludeIds, refundAllocations, partsByTxn, categoryKey]);
 
   return (
     <motion.div
