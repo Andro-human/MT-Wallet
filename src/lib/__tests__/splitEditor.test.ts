@@ -94,6 +94,12 @@ describe('parsePaise', () => {
   it.each(['0', '0.00', '-5', '1.234', 'abc', '1e3', '5 6x', '.'])('refuses %s', (input) => {
     expect(parsePaise(input)).toBeNaN();
   });
+
+  it('refuses a figure too long to be exact, instead of passing on one that cannot be divided', () => {
+    expect(parsePaise('9'.repeat(18))).toBeNaN();
+    expect(parsePaise('9'.repeat(400))).toBeNaN();
+    expect(parsePaise('9999999999.99')).toBe(999999999999);
+  });
 });
 
 describe('resolveAmounts', () => {

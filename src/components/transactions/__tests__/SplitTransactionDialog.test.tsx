@@ -31,6 +31,7 @@ const name = (n: number) => screen.getByLabelText(`Part ${n} name`) as HTMLInput
 const amount = (n: number) => screen.getByLabelText(`Part ${n} amount`) as HTMLInputElement;
 const type = (input: HTMLInputElement, value: string) => fireEvent.change(input, { target: { value } });
 const saveButton = () => screen.getByRole('button', { name: 'Save split' });
+const warning = () => screen.getByRole('status');
 
 function open(transaction = order) {
   const onOpenChange = vi.fn();
@@ -79,7 +80,8 @@ describe('SplitTransactionDialog', () => {
     type(amount(1), '500');
     type(amount(2), '200');
     type(amount(3), '100');
-    expect(screen.getByText('The amounts add up to ₹800.00, ₹40.00 less than the transaction.')).toBeInTheDocument();
+    expect(warning()).toHaveTextContent('The amounts add up to ₹800.00, ₹40.00 less than the transaction.');
+    expect([...warning().querySelectorAll('.amount')].map((el) => el.textContent)).toEqual(['₹800.00', '₹40.00']);
     expect(saveButton()).toBeDisabled();
 
     fireEvent.click(screen.getByRole('button', { name: 'Fit to ₹840.00' }));
@@ -92,9 +94,9 @@ describe('SplitTransactionDialog', () => {
     open();
     type(amount(1), '500');
     type(amount(2), '360');
-    expect(
-      screen.getByText('The amounts entered are ₹20.00 over the total. Lower an amount or remove the blank part.'),
-    ).toBeInTheDocument();
+    expect(warning()).toHaveTextContent(
+      'The amounts entered are ₹20.00 over the total. Lower an amount or remove the blank part.',
+    );
     expect(saveButton()).toBeDisabled();
     expect(saveMock).not.toHaveBeenCalled();
   });
@@ -106,7 +108,7 @@ describe('SplitTransactionDialog', () => {
     expect(saveButton()).toBeDisabled();
     type(name(2), 'chips');
     type(amount(1), '12.345');
-    expect(screen.getByText('An amount has to be above ₹0, with at most two decimals.')).toBeInTheDocument();
+    expect(warning()).toHaveTextContent('An amount has to be above ₹0, with at most two decimals.');
     expect(amount(1)).toHaveAttribute('aria-invalid', 'true');
     expect(saveButton()).toBeDisabled();
   });

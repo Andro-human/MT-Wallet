@@ -76,7 +76,7 @@ export default function TransactionDetailPage() {
 
   const transactionGroup = groups.find(g => g.id === (transaction as any)?.group_id);
 
-  const { data: partsByTxn = EMPTY_PARTS } = useTransactionParts();
+  const { data: partsByTxn = EMPTY_PARTS, isLoading: partsLoading } = useTransactionParts();
   const setParts = useSetTransactionParts();
   const splitFor = useSplitFor();
   const [splitOpen, setSplitOpen] = useState(false);
@@ -246,8 +246,10 @@ export default function TransactionDetailPage() {
 
   const removeSplit = async () => {
     const previous = [...(savedParts ?? [])].sort((a, b) => a.position - b.position);
+    // Offered only where the save would be accepted: not on a credit, and not
+    // when the parts no longer add up to the amount.
     const restorable =
-      previous.reduce((sum, p) => sum + toPaise(p.amount), 0) === toPaise(transaction.amount);
+      !isCredit && previous.reduce((sum, p) => sum + toPaise(p.amount), 0) === toPaise(transaction.amount);
     try {
       await setParts.mutateAsync({ transactionId: transaction.id, parts: [] });
       toast({
@@ -829,7 +831,7 @@ export default function TransactionDetailPage() {
                   </Link>
                 )}
               </div>
-              {!isCredit && (
+              {!isCredit && !partsLoading && (
                 <button
                   type="button"
                   onClick={() => setSplitOpen(true)}

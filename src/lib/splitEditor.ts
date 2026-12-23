@@ -59,7 +59,7 @@ export function parsePaise(input: string): number | null {
   if (!text) return null;
   if (!AMOUNT.test(text)) return NaN;
   const paise = toPaise(text);
-  return paise > 0 ? paise : NaN;
+  return paise > 0 && Number.isSafeInteger(paise) ? paise : NaN;
 }
 
 /** Entered amounts are kept and the blank ones share the rest equally, spare

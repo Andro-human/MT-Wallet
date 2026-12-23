@@ -27,6 +27,24 @@ import { cn } from '@/lib/utils';
 const NONE = '__none__';
 const NEW = '__new__';
 
+const RUPEE_FIGURE = /(₹[\d,]+(?:\.\d+)?)/;
+
+function WithAmounts({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(RUPEE_FIGURE).map((piece, i) =>
+        i % 2 === 1 ? (
+          <span key={i} className="amount">
+            {piece}
+          </span>
+        ) : (
+          piece
+        ),
+      )}
+    </>
+  );
+}
+
 export interface SplittableTransaction {
   id: string;
   amount: number | string;
@@ -195,7 +213,7 @@ function SplitEditor({ transaction, onDone }: { transaction: SplittableTransacti
         <p className="font-mono text-xs text-muted-foreground">{footerLine(totalPaise, check)}</p>
         {problem && (
           <p role="status" className={cn('text-xs', problem.kind === 'label' ? 'text-muted-foreground' : 'text-warning')}>
-            {problemMessage(problem, totalPaise)}
+            <WithAmounts text={problemMessage(problem, totalPaise)} />
           </p>
         )}
         {problem?.kind === 'mismatch' && (
@@ -207,7 +225,7 @@ function SplitEditor({ transaction, onDone }: { transaction: SplittableTransacti
             disabled={!problem.fitted}
             className="rounded-xl border-border/50"
           >
-            Fit to {formatINR(totalPaise / 100, true)}
+            Fit to <span className="amount">{formatINR(totalPaise / 100, true)}</span>
           </Button>
         )}
       </div>
