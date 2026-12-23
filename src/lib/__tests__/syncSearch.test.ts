@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { isEmptySearch, parseSyncSearch, searchTextParam } from '@/lib/syncSearch';
+import { isEmptySearch, parseSyncSearch, syncSearchArgs } from '@/lib/syncSearch';
 
 // Wednesday 23 Dec 2026, mid-afternoon local time.
 const NOW = new Date(2026, 11, 23, 15, 30);
@@ -9,6 +9,11 @@ const range = (q: string) => {
   const s = parse(q);
   return [s.from, s.to];
 };
+const clock = (q: string) => {
+  const s = parse(q);
+  return [s.timeFrom, s.timeTo];
+};
+const at = (hour: number, minute = 0) => hour * 60 + minute;
 
 describe('parseSyncSearch', () => {
   it('treats nothing typed as no search', () => {
@@ -112,10 +117,129 @@ describe('parseSyncSearch', () => {
     expect(isEmptySearch(parse('""'))).toBe(true);
   });
 
-  it('sends quoted text as one phrase and other text as separate words', () => {
-    expect(searchTextParam(parse('"black friday"'))).toBe('"black friday"');
-    expect(searchTextParam(parse('hdfc zomato'))).toBe('hdfc zomato');
-    expect(parse('hdfc zomato').exact).toBe(false);
-    expect(searchTextParam(parse('monday'))).toBeNull();
+  it('reads an hour as that whole hour, on a 12 or 24 hour clock', () => {
+    for (const q of ['9pm', '9 PM', '9:00pm', '21:00', 'at 9pm']) {
+      expect(clock(q), q).toEqual([at(21), at(22)]);
+      expect(parse(q), q).toMatchObject({ text: null, from: null, weekday: null });
+    }
+    expect(clock('12am')).toEqual([0, at(1)]);
+    expect(clock('12pm')).toEqual([at(12), at(13)]);
+    expect(clock('11pm')).toEqual([at(23), 0]);
+    expect(parse('9pm').timeLabel).toBe('9 PM – 10 PM');
+  });
+
+  it('reads a time with minutes as the ten minutes from it', () => {
+    for (const q of ['9:30pm', '9.30pm', '9:30 pm', '21:30']) {
+      expect(clock(q), q).toEqual([at(21, 30), at(21, 40)]);
+    }
+    expect(clock('9:30')).toEqual([at(9, 30), at(9, 40)]);
+    expect(clock('23:55')).toEqual([at(23, 55), 5]);
+    expect(parse('9:30pm').timeLabel).toBe('9:30 PM – 9:40 PM');
+  });
+
+  it('reads a range of times', () => {
+    for (const q of ['9pm-11pm', '9pm - 11pm', '9pm to 11pm', '9 pm to 11 pm', '9-11pm', '9pm-11', '21:00-23:00', 'between 9pm and 11pm', 'from 9pm to 11pm', '9pm till 11pm', '9pm until 11pm', '9pm\u201411pm']) {
+      expect(clock(q), q).toEqual([at(21), at(23)]);
+      expect(parse(q).text, q).toBeNull();
+    }
+    expect(clock('9:30-10:15pm')).toEqual([at(21, 30), at(22, 15)]);
+    expect(clock('11-1pm')).toEqual([at(11), at(13)]);
+    expect(clock('9am-5')).toEqual([at(9), at(17)]);
+    expect(parse('9pm-11pm').timeLabel).toBe('9 PM – 11 PM');
+  });
+
+  it('reads a range that crosses midnight', () => {
+    expect(clock('11pm-1am')).toEqual([at(23), at(1)]);
+    expect(clock('10-2am')).toEqual([at(22), at(2)]);
+    expect(clock('11pm-1')).toEqual([at(23), at(1)]);
+    expect(clock('23:00-01:30')).toEqual([at(23), at(1, 30)]);
+  });
+
+  it('reads a time together with a date and text, in any order', () => {
+    expect(parse('21 dec 9pm')).toMatchObject({ from: day(2026, 12, 21), to: day(2026, 12, 22), timeFrom: at(21), timeTo: at(22), text: null });
+    expect(parse('9pm 21 dec')).toMatchObject({ from: day(2026, 12, 21), timeFrom: at(21), text: null });
+    expect(parse('monday 9pm')).toMatchObject({ weekday: 1, timeFrom: at(21), text: null });
+    expect(parse('monday at 9pm')).toMatchObject({ weekday: 1, timeFrom: at(21), text: null });
+    expect(parse('9pm on monday')).toMatchObject({ weekday: 1, timeFrom: at(21), text: null });
+    expect(parse('swiggy 9pm')).toMatchObject({ text: 'swiggy', timeFrom: at(21), from: null });
+    expect(parse('9pm swiggy')).toMatchObject({ text: 'swiggy', timeFrom: at(21) });
+    expect(parse('swiggy yesterday 9pm')).toMatchObject({ text: 'swiggy', from: day(2026, 12, 22), timeFrom: at(21) });
+    expect(parse('swiggy 9pm yesterday')).toMatchObject({ text: 'swiggy', from: day(2026, 12, 22), timeFrom: at(21) });
+    expect(parse('swiggy on monday at 9pm')).toMatchObject({ text: 'swiggy', weekday: 1, timeFrom: at(21) });
+    expect(parse('hdfc zomato dec 9pm-11pm')).toMatchObject({ text: 'hdfc zomato', from: day(2026, 12, 1), timeFrom: at(21), timeTo: at(23) });
+    expect(parse('sun 9pm')).toMatchObject({ weekday: 0, timeFrom: at(21), text: null });
+    expect(parse('sun pharma 9pm')).toMatchObject({ text: 'sun pharma', weekday: null, timeFrom: at(21) });
+  });
+
+  it('reads a time in the middle of the query', () => {
+    expect(parse('swiggy 9pm zomato')).toMatchObject({ text: 'swiggy zomato', timeFrom: at(21), from: null });
+    expect(parse('swiggy 21 dec 9pm zomato')).toMatchObject({ text: 'swiggy zomato', from: day(2026, 12, 21), timeFrom: at(21) });
+    expect(parse('swiggy 9pm on monday')).toMatchObject({ text: 'swiggy', weekday: 1, timeFrom: at(21) });
+    expect(parse('9pm on monday swiggy')).toMatchObject({ text: 'swiggy', weekday: 1, timeFrom: at(21) });
+    expect(parse('9pm swiggy 21 dec')).toMatchObject({ text: 'swiggy', from: day(2026, 12, 21), timeFrom: at(21) });
+  });
+
+  it('reads a short day or month word next to a time, wherever it sits', () => {
+    expect(parse('mon 9pm swiggy')).toMatchObject({ text: 'swiggy', weekday: 1, timeFrom: at(21) });
+    expect(parse('dec 9pm swiggy')).toMatchObject({ text: 'swiggy', from: day(2026, 12, 1), timeFrom: at(21) });
+    expect(parse('9pm mon swiggy')).toMatchObject({ text: 'swiggy', weekday: 1, timeFrom: at(21) });
+    expect(parse('swiggy 9pm mon')).toMatchObject({ text: 'swiggy', weekday: 1, timeFrom: at(21) });
+    expect(parse('mon swiggy 9pm')).toMatchObject({ text: 'mon swiggy', weekday: null, timeFrom: at(21) });
+    expect(parse('9pm "sun pharma"')).toMatchObject({ text: 'sun pharma', exact: true, weekday: null, timeFrom: at(21) });
+  });
+
+  it('reads after and before a time as open-ended', () => {
+    expect(clock('after 9pm')).toEqual([at(21), 0]);
+    expect(clock('since 9:30pm')).toEqual([at(21, 30), 0]);
+    expect(clock('before 9am')).toEqual([0, at(9)]);
+    expect(clock('until 9am')).toEqual([0, at(9)]);
+    expect(parse('after 9pm')).toMatchObject({ text: null, timeLabel: '9 PM \u2013 12 AM' });
+    expect(parse('before 9am').timeLabel).toBe('12 AM \u2013 9 AM');
+    expect(parse('yesterday after 9pm')).toMatchObject({ text: null, from: day(2026, 12, 22), timeFrom: at(21), timeTo: 0 });
+    expect(parse('swiggy on monday before 9:30am')).toMatchObject({ text: 'swiggy', weekday: 1, timeFrom: 0, timeTo: at(9, 30) });
+    expect(parse('after 9pm-11pm')).toMatchObject({ text: 'after', timeFrom: at(21), timeTo: at(23) });
+  });
+
+  it('keeps the day of the month apart from the hour', () => {
+    expect(parse('dec 9 9pm')).toMatchObject({ from: day(2026, 12, 9), timeFrom: at(21), timeTo: at(22), text: null });
+    expect(parse('dec 5 10pm')).toMatchObject({ from: day(2026, 12, 5), timeFrom: at(22), text: null });
+    expect(parse('9pm 11pm')).toMatchObject({ timeFrom: at(21), timeTo: at(22), text: '11pm' });
+  });
+
+  it('reads the hour, not a year, when a time follows a date', () => {
+    expect(parse('21 dec 10 pm')).toMatchObject({ from: day(2026, 12, 21), timeFrom: at(22), text: null });
+    expect(parse('10 pm 21 dec 25')).toMatchObject({ from: day(2025, 12, 21), timeFrom: at(22), text: null });
+    expect(parse('21 dec 25 10:30')).toMatchObject({ from: day(2025, 12, 21), timeFrom: at(10, 30), text: null });
+  });
+
+  it('leaves numbers that do not say which time they mean as text or dates', () => {
+    for (const q of ['9', '21', '10.30', '13pm', '0am', '24:00', '9:60', '9:5', 'i am', 'pm', '9pm-25', '10.30-11.30']) {
+      expect(parse(q), q).toMatchObject({ text: q, timeFrom: null, timeTo: null, from: null });
+    }
+    expect(parse('9-11')).toMatchObject({ from: day(2026, 11, 9), timeFrom: null, text: null });
+    expect(parse('"9pm"')).toMatchObject({ text: '9pm', exact: true, timeFrom: null });
+  });
+
+  it('counts a search by time alone as a search', () => {
+    expect(isEmptySearch(parse('9pm'))).toBe(false);
+  });
+
+  it('builds the arguments for the database search', () => {
+    const args = (q: string) => syncSearchArgs(parse(q), 'Asia/Kolkata');
+    expect(args('"black friday"').p_text).toBe('"black friday"');
+    expect(args('hdfc zomato').p_text).toBe('hdfc zomato');
+    expect(args('monday')).toEqual({ p_text: null, p_from: null, p_to: null, p_weekday: 1, p_tz: 'Asia/Kolkata' });
+    expect(args('swiggy 21 dec')).toEqual({
+      p_text: 'swiggy',
+      p_from: day(2026, 12, 21).toISOString(),
+      p_to: day(2026, 12, 22).toISOString(),
+      p_weekday: null,
+      p_tz: 'Asia/Kolkata',
+    });
+    expect(args('monday 11pm-1am')).toEqual({
+      p_text: null, p_from: null, p_to: null, p_weekday: 1, p_tz: 'Asia/Kolkata',
+      p_time_from: at(23), p_time_to: at(1),
+    });
+    expect(args('12am')).toMatchObject({ p_time_from: 0, p_time_to: 60 });
   });
 });

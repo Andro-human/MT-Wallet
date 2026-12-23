@@ -117,6 +117,19 @@ describe('SyncHistoryPage', () => {
     expect(screen.getByText('“black friday”')).toBeInTheDocument();
   });
 
+  it('shows the time of day a search was read as', () => {
+    open('/sync?q=monday+9pm');
+    expect(lastCall()[0]).toMatchObject({ weekday: 1, timeFrom: 21 * 60, timeTo: 22 * 60, text: null });
+    expect(screen.getByText('Every Monday')).toBeInTheDocument();
+    expect(screen.getByText('9 PM \u2013 10 PM')).toBeInTheDocument();
+    expect(screen.getByText('Not a date or time? Put it in "quotes".')).toBeInTheDocument();
+    expect(screen.queryByText(/avg \/ day/)).toBeNull();
+    cleanup();
+
+    open('/sync?q=swiggy+9pm');
+    expect(screen.getByText('Not a time? Put it in "quotes".')).toBeInTheDocument();
+  });
+
   it('searches a word that is also an object property name as text', () => {
     open('/sync?q=constructor');
     expect(lastCall()[0]).toMatchObject({ text: 'constructor', from: null, weekday: null });

@@ -107,6 +107,7 @@ export default function SyncHistoryPage() {
   const search = useMemo(() => parseSyncSearch(query), [query]);
   const searching = !isEmptySearch(search);
   const textChips = !search.text ? [] : search.exact ? [search.text] : search.text.split(/\s+/);
+  const readAs = [search.dateLabel && 'date', search.timeLabel && 'time'].filter(Boolean).join(' or ');
 
   const {
     data,
@@ -209,6 +210,11 @@ export default function SyncHistoryPage() {
                   {search.dateLabel}
                 </span>
               )}
+              {search.timeLabel && (
+                <span className="rounded-sm bg-muted/50 px-1.5 py-0.5 font-mono uppercase tracking-wide text-foreground/80">
+                  {search.timeLabel}
+                </span>
+              )}
               {textChips.map((word, i) => (
                 <span key={i} className="rounded-sm bg-muted/50 px-1.5 py-0.5 font-mono text-foreground/80">
                   {`\u201C${word}\u201D`}
@@ -219,11 +225,11 @@ export default function SyncHistoryPage() {
                   {total} run{total === 1 ? '' : 's'}
                 </span>
               )}
-              {search.dateLabel && <span>{'Not a date? Put it in "quotes".'}</span>}
+              {readAs && <span>{`Not a ${readAs}? Put it in "quotes".`}</span>}
             </p>
           ) : (
             <p className="mt-2 text-2xs text-muted-foreground">
-              {'Try \u201Cswiggy\u201D, \u201Cmonday\u201D, \u201C21 dec\u201D or \u201Cotp yesterday\u201D.'}
+              {'Try \u201Cswiggy\u201D, \u201Cmonday\u201D, \u201C21 dec 9pm\u201D or \u201Cotp yesterday\u201D.'}
             </p>
           )}
         </div>

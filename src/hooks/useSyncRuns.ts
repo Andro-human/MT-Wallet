@@ -1,7 +1,7 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from './useAuth';
-import { searchTextParam, type SyncSearch } from '@/lib/syncSearch';
+import { syncSearchArgs, type SyncSearch } from '@/lib/syncSearch';
 
 export interface SyncRunMessage {
   id: number;
@@ -74,19 +74,13 @@ const PAGE_SIZE = 50;
 
 export function useSyncRuns(search: SyncSearch, sort: SyncRunSort) {
   const { user } = useAuth();
-  const text = searchTextParam(search);
-  const from = search.from?.toISOString() ?? null;
-  const to = search.to?.toISOString() ?? null;
+  const args = syncSearchArgs(search, Intl.DateTimeFormat().resolvedOptions().timeZone);
 
   return useInfiniteQuery({
-    queryKey: ['sync-runs', user?.id, text, from, to, search.weekday, sort],
+    queryKey: ['sync-runs', user?.id, args, sort],
     queryFn: async ({ pageParam = 0 }) => {
       const { data, error } = await (supabase as any).rpc('search_sync_runs', {
-        p_text: text,
-        p_from: from,
-        p_to: to,
-        p_weekday: search.weekday,
-        p_tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        ...args,
         p_sort: sort,
         p_limit: PAGE_SIZE,
         p_offset: pageParam * PAGE_SIZE,

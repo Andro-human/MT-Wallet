@@ -18,8 +18,19 @@ create index if not exists sync_runs_user_started_idx
 --   p_from/to  started_at >= p_from and < p_to
 --   p_weekday  0 = Sunday .. 6 = Saturday, read in p_tz
 --   p_sort     newest | oldest | longest | messages
+--   p_time_from/to  a time-of-day window in p_tz, in minutes after midnight,
+--              start included and end excluded; applied only when both are
+--              given. An end before the start crosses midnight, and the whole
+--              window then counts as the day it starts on: with Monday,
+--              1380 to 60 is Monday 11pm to Tuesday 1am. With a window,
+--              p_from and p_to are read as whole days in p_tz.
 -- Returns { total, runs: [...] }. JSON rather than a typed table, so the
 -- function does not break when a column on sync_runs changes type.
+
+-- The version without the time window. Left in place it would make every call
+-- that leaves the window out match two functions, and the API rejects those.
+drop function if exists public.search_sync_runs(text, timestamptz, timestamptz, integer, text, text, integer, integer);
+
 create or replace function public.search_sync_runs(
   p_text text default null,
   p_from timestamptz default null,
@@ -28,7 +39,9 @@ create or replace function public.search_sync_runs(
   p_tz text default 'Asia/Kolkata',
   p_sort text default 'newest',
   p_limit integer default 50,
-  p_offset integer default 0
+  p_offset integer default 0,
+  p_time_from integer default null,
+  p_time_to integer default null
 )
 returns jsonb
 language sql
@@ -48,6 +61,15 @@ as $$
     ) w
     where w <> ''
   ),
+  clock as (
+    select
+      coalesce(p_tz, 'Asia/Kolkata') as tz,
+      p_time_from is not null and p_time_to is not null as timed,
+      make_interval(mins => case when p_time_from is null or p_time_to is null then 0
+                                 else ((p_time_from % 1440) + 1440) % 1440 end) as shift,
+      case when ((p_time_to % 1440) - (p_time_from % 1440) + 2880) % 1440 = 0 then 1440
+           else ((p_time_to % 1440) - (p_time_from % 1440) + 2880) % 1440 end as minutes
+  ),
   candidates as (
     select
       r.id, r.started_at, r.completed_at, r.duration_ms, r.status, r.total_messages,
@@ -62,11 +84,21 @@ as $$
       n.words, n.pats
     from public.sync_runs r
     cross join needle n
+    cross join clock k
+    -- The run's clock time moved back by the start of the time window. Inside
+    -- the window this lands on the day the window started, which is the day
+    -- the date and weekday filters mean. With no window it is the clock time.
+    cross join lateral (select (r.started_at at time zone k.tz) - k.shift as shifted) s
     where r.user_id = (select auth.uid())
-      and (p_from is null or r.started_at >= p_from)
-      and (p_to is null or r.started_at < p_to)
-      and (p_weekday is null
-           or extract(dow from r.started_at at time zone coalesce(p_tz, 'Asia/Kolkata')) = p_weekday)
+      and (k.timed or p_from is null or r.started_at >= p_from)
+      and (k.timed or p_to is null or r.started_at < p_to)
+      -- Compared as dates: where the clocks change at midnight, a day's first
+      -- instant is 01:00, and its window would otherwise start a day early.
+      and (not k.timed or (
+             extract(epoch from s.shifted::time) < k.minutes * 60
+             and (p_from is null or s.shifted >= (p_from at time zone k.tz)::date)
+             and (p_to is null or s.shifted < (p_to at time zone k.tz)::date)))
+      and (p_weekday is null or extract(dow from s.shifted) = p_weekday)
   ),
   matched as (
     select
@@ -153,7 +185,7 @@ as $$
   limit 1;
 $$;
 
-revoke execute on function public.search_sync_runs(text, timestamptz, timestamptz, integer, text, text, integer, integer) from public, anon;
-grant execute on function public.search_sync_runs(text, timestamptz, timestamptz, integer, text, text, integer, integer) to authenticated;
+revoke execute on function public.search_sync_runs(text, timestamptz, timestamptz, integer, text, text, integer, integer, integer, integer) from public, anon;
+grant execute on function public.search_sync_runs(text, timestamptz, timestamptz, integer, text, text, integer, integer, integer, integer) to authenticated;
 revoke execute on function public.sync_run_for_message(bigint) from public, anon;
 grant execute on function public.sync_run_for_message(bigint) to authenticated;
