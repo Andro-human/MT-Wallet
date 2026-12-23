@@ -8,6 +8,7 @@ import { formatINR } from '@/lib/formatCurrency';
 import { TransactionWithCategory } from '@/types/database';
 import { entityColor } from '@/lib/categoryColors';
 import { GroupTag, type RowGroup } from './GroupTag';
+import type { RowSplit } from '@/lib/splitDisplay';
 
 interface CombinedTransactionCardProps {
   members: TransactionWithCategory[];
@@ -16,10 +17,11 @@ interface CombinedTransactionCardProps {
   /** Refund-adjusted amount for a member, or undefined when no refund link touches it. */
   netAmountFor?: (txn: TransactionWithCategory) => number | undefined;
   groupFor?: (txn: TransactionWithCategory) => RowGroup | null | undefined;
+  splitFor?: (txn: TransactionWithCategory) => RowSplit | null;
 }
 
 // Display-only: the member rows are the real records; aggregates count them individually.
-export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmountFor, groupFor }: CombinedTransactionCardProps) {
+export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmountFor, groupFor, splitFor }: CombinedTransactionCardProps) {
   const [expanded, setExpanded] = useState(false);
 
   // One tag on the parent when every leg shares a group; otherwise each leg shows its own.
@@ -56,6 +58,7 @@ export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmou
       (a, b) => new Date(b.transacted_at).getTime() - new Date(a.transacted_at).getTime()
     )[0];
 
+    const anchorSplit = anchor ? splitFor?.(anchor) : null;
     const note = members.map((m) => m.notes?.trim()).find((n) => !!n) || null;
 
     return {
@@ -63,10 +66,10 @@ export function CombinedTransactionCard({ members, index = 0, onUngroup, netAmou
       isCredit: signed >= 0,
       label,
       when: anchor?.transacted_at,
-      category: anchor?.categories,
+      category: anchorSplit ? anchorSplit.category : anchor?.categories,
       note,
     };
-  }, [members, memberNets]);
+  }, [members, memberNets, splitFor]);
 
   return (
     <motion.div

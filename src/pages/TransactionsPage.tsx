@@ -32,6 +32,7 @@ import { CombinedTransactionCard } from '@/components/transactions/CombinedTrans
 import { makeNetAmountFor } from '@/lib/dayLedger';
 import { allSelected, toggleIds } from '@/lib/selection';
 import { makeGroupFor } from '@/lib/groupLookup';
+import { useSplitFor } from '@/hooks/useSplitFor';
 import { TransactionWithCategory } from '@/types/database';
 import {
   netAmount as computeNetAmount,
@@ -492,6 +493,7 @@ export default function TransactionsPage() {
 
   // Rows skip the tag when the list is already filtered to one group.
   const groupFor = useMemo(() => makeGroupFor(activeGroup ? [] : groups), [groups, activeGroup]);
+  const splitFor = useSplitFor();
 
   // Multi-select handlers
   const toggleSelectId = (id: string) => {
@@ -1316,6 +1318,7 @@ export default function TransactionsPage() {
                           index={i}
                           netAmountFor={netAmountFor}
                           groupFor={groupFor}
+                          splitFor={splitFor}
                           onUngroup={() => {
                             uncombine.mutate(
                               { combineId: unit.combineId },
@@ -1347,6 +1350,7 @@ export default function TransactionsPage() {
                             index={i}
                             netAmount={net}
                             group={groupFor(txn)}
+                            split={splitFor(txn)}
                             bankDisplay={bankDisplay}
                             onIconSelect={() => toggleSelectId(txn.id)}
                             isSelected={isSelected}
@@ -1364,6 +1368,7 @@ export default function TransactionsPage() {
                           index={i}
                           netAmount={net}
                           group={groupFor(txn)}
+                          split={splitFor(txn)}
                           bankDisplay={bankDisplay}
                           onSwipeApprove={reviewEnabled ? handleSwipeApprove : undefined}
                           onIconSelect={() => { setIsSelectMode(true); toggleSelectId(txn.id); }}
