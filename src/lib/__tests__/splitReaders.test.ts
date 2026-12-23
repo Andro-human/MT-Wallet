@@ -252,6 +252,26 @@ describe('chargesFor', () => {
     ]);
   });
 
+  it("counts an order toward no budget's orders when its largest share has no budget", () => {
+    const index = buildBudgetIndex([food]);
+    const mostlyHome = [
+      { category_id: FOOD, amount: 400, labels: ['pizza'] },
+      { category_id: HOME, amount: 440, labels: ['mop'] },
+    ];
+    expect(chargesFor({ shares: mostlyHome }, index).map((c) => [c.budgetId, c.countsAsOrder])).toEqual([
+      ['food', false],
+      [null, true],
+    ]);
+    const mostlyFood = [
+      { category_id: FOOD, amount: 440, labels: ['pizza'] },
+      { category_id: HOME, amount: 400, labels: ['mop'] },
+    ];
+    expect(chargesFor({ shares: mostlyFood }, index).map((c) => [c.budgetId, c.countsAsOrder])).toEqual([
+      ['food', true],
+      [null, false],
+    ]);
+  });
+
   it('is one unlabelled charge when every share lands in one budget, or nothing is split', () => {
     const index = buildBudgetIndex([food, home]);
     const within = [
