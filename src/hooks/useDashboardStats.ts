@@ -51,7 +51,7 @@ export function useDashboardStats(viewingMonth?: Date) {
   );
 
   const { data: categories = [] } = useCategories();
-  const { refundTotals, refundAllocations, duplicateExcludeIds, isReady: contextReady } = useFinanceContext();
+  const { refundTotals, refundAllocations, duplicateExcludeIds, partsByTxn, isReady: contextReady } = useFinanceContext();
 
   const stats = useMemo(() => {
     // Categories stay gross: cashback lowers the month's total, never a category.
@@ -61,8 +61,8 @@ export function useDashboardStats(viewingMonth?: Date) {
     const monthChange = percentChange(thisMonthSpent, lastMonthSpent);
     const thisMonthIncome = sumIncome(thisMonthTxns, duplicateExcludeIds, refundAllocations);
 
-    const categorySpending = spentByCategory(thisMonthTxns, refundTotals, duplicateExcludeIds);
-    const chartData = categoryChartData(thisMonthTxns, refundTotals, duplicateExcludeIds, categories);
+    const categorySpending = spentByCategory(thisMonthTxns, refundTotals, duplicateExcludeIds, partsByTxn);
+    const chartData = categoryChartData(thisMonthTxns, refundTotals, duplicateExcludeIds, categories, partsByTxn);
 
     // Same noise rule as the transactions page defaults: duplicates, fully
     // refunded, and non-counted rows stay off the home feed.
@@ -94,6 +94,7 @@ export function useDashboardStats(viewingMonth?: Date) {
       categoryColor: (id) => monthColors.get(id),
       refundTotals,
       refundAllocations,
+      partsByTxn,
     });
 
     return {
@@ -109,7 +110,7 @@ export function useDashboardStats(viewingMonth?: Date) {
       recentTxns,
       transactionCount: thisMonthTxns.length,
     };
-  }, [thisMonthTxns, thisMonthCashback, lastMonthSummary, categories, refundTotals, refundAllocations, duplicateExcludeIds]);
+  }, [thisMonthTxns, thisMonthCashback, lastMonthSummary, categories, refundTotals, refundAllocations, duplicateExcludeIds, partsByTxn]);
 
   return {
     ...stats,

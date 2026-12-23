@@ -1439,7 +1439,7 @@ function FilteredViewSummary({
   categories: any[];
   refundTotals?: Record<string, number>;
 }) {
-  const { duplicateExcludeIds, refundAllocations } = useFinanceContext();
+  const { duplicateExcludeIds, refundAllocations, partsByTxn } = useFinanceContext();
 
   const stats = useMemo(() => {
     const totalSpent = sumSpent(transactions, refundTotals, duplicateExcludeIds);
@@ -1450,11 +1450,12 @@ function FilteredViewSummary({
       refundTotals,
       duplicateExcludeIds,
       categories,
+      partsByTxn,
       Infinity as any,
     );
 
     return { totalSpent, totalIncome, txnCount, donutData };
-  }, [transactions, categories, refundTotals, duplicateExcludeIds, refundAllocations]);
+  }, [transactions, categories, refundTotals, duplicateExcludeIds, refundAllocations, partsByTxn]);
 
   return (
     <motion.div

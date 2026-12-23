@@ -7,9 +7,10 @@ import { useProfile } from './useProfile';
 import { useCombineMaps } from './useCombinedTransactions';
 import { useEnrichmentMap } from './useTxnEnrichment';
 import { classifyTransaction, netAmount } from '@/lib/transactionMath';
+import { categoryShares } from '@/lib/splitMath';
 import {
   buildBudgetIndex,
-  attributeTo,
+  chargesFor,
   standingForMonth,
   monthlyCeiling,
   weeklyPace,
@@ -49,9 +50,16 @@ export interface WeekTxn {
   id: string;
   merchant: string | null;
   note: string | null;
+  /** What this budget is charged: the whole transaction unless it is split
+   *  across budgets. */
   amount: number;
   day: string;
   combineId: string | null;
+  /** False for the smaller side of a transaction split across budgets, which
+   *  is one order and counts toward the other budget's weekly cap. */
+  countsAsOrder: boolean;
+  /** Set when `amount` is less than the whole transaction. */
+  partOf?: { labels: string[]; whole: number };
 }
 
 export interface BudgetStandings {
@@ -80,7 +88,7 @@ export function useBudgetStandings(month?: string): BudgetStandings {
   const { data: profile } = useProfile();
   const { data: combineMaps } = useCombineMaps();
   const { data: enrichment } = useEnrichmentMap();
-  const { refundTotals, refundAllocations, duplicateExcludeIds, isReady } = useFinanceContext();
+  const { refundTotals, refundAllocations, duplicateExcludeIds, partsByTxn, isReady } = useFinanceContext();
 
   return useMemo(() => {
     const isLoading = budgetsLoading || txnsLoading || !isReady;
@@ -126,38 +134,48 @@ export function useBudgetStandings(month?: string): BudgetStandings {
         continue;
       }
 
-      const id = attributeTo(t as never, index);
-      if (!id) continue;
-
       const day = format(new Date(row.transacted_at), 'yyyy-MM-dd');
       const m = day.slice(0, 7);
-      const amount = netAmount(t as never, refundTotals);
-
-      let months = byBudgetMonth.get(id);
-      if (!months) {
-        months = new Map();
-        byBudgetMonth.set(id, months);
-      }
-      months.set(m, (months.get(m) ?? 0) + amount);
-
       const wk = wkOf(day);
-      let weeks = byBudgetWeek.get(id);
-      if (!weeks) {
-        weeks = new Map();
-        byBudgetWeek.set(id, weeks);
+      const net = netAmount(t as never, refundTotals);
+      const full = t as {
+        id: string;
+        merchant?: string | null;
+        notes?: string | null;
+        group_id?: string | null;
+      };
+      const shares = categoryShares(t as never, net, partsByTxn[full.id]);
+
+      for (const charge of chargesFor({ group_id: full.group_id, shares }, index)) {
+        const id = charge.budgetId;
+        if (!id) continue;
+
+        let months = byBudgetMonth.get(id);
+        if (!months) {
+          months = new Map();
+          byBudgetMonth.set(id, months);
+        }
+        months.set(m, (months.get(m) ?? 0) + charge.amount);
+
+        let weeks = byBudgetWeek.get(id);
+        if (!weeks) {
+          weeks = new Map();
+          byBudgetWeek.set(id, weeks);
+        }
+        const slot = weeks.get(wk) ?? { spent: 0, txns: [] };
+        slot.spent += charge.amount;
+        slot.txns.push({
+          id: full.id,
+          merchant: full.merchant ?? null,
+          note: full.notes ?? null,
+          amount: charge.amount,
+          day,
+          combineId: (combineMaps?.combineByTxnId ?? {})[full.id] ?? null,
+          countsAsOrder: charge.countsAsOrder,
+          ...(charge.labels.length > 0 ? { partOf: { labels: charge.labels, whole: net } } : {}),
+        });
+        weeks.set(wk, slot);
       }
-      const slot = weeks.get(wk) ?? { spent: 0, txns: [] };
-      const full = t as { id: string; merchant?: string | null; notes?: string | null };
-      slot.spent += amount;
-      slot.txns.push({
-        id: full.id,
-        merchant: full.merchant ?? null,
-        note: full.notes ?? null,
-        amount,
-        day,
-        combineId: (combineMaps?.combineByTxnId ?? {})[full.id] ?? null,
-      });
-      weeks.set(wk, slot);
     }
 
     // Every Monday that overlaps the viewed month, so a straddling week still
@@ -186,7 +204,7 @@ export function useBudgetStandings(month?: string): BudgetStandings {
         return {
           start,
           spent: slot?.spent ?? 0,
-          orders: countOrders(txns, combineByTxnId),
+          orders: countOrders(txns.filter((x) => x.countsAsOrder), combineByTxnId),
           isCurrent: start === currentWeek,
           txns,
         };
@@ -200,7 +218,7 @@ export function useBudgetStandings(month?: string): BudgetStandings {
         spentThisWeek,
         pace: weeklyPace(b, spentThisWeek),
         ordersThisWeek: b.weeklyCount
-          ? countOrders(thisWeek?.txns ?? [], combineByTxnId)
+          ? countOrders((thisWeek?.txns ?? []).filter((x) => x.countsAsOrder), combineByTxnId)
           : null,
         weeks,
       };
@@ -224,6 +242,7 @@ export function useBudgetStandings(month?: string): BudgetStandings {
     refundTotals,
     refundAllocations,
     duplicateExcludeIds,
+    partsByTxn,
     combineMaps,
     enrichment,
   ]);

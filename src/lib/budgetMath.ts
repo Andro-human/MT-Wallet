@@ -71,6 +71,59 @@ export function attributeTo(
   return index.remainderId ?? null;
 }
 
+export interface BudgetCharge {
+  budgetId: string | null;
+  amount: number;
+  /** A split order is one order, counted against the budget taking the most of it. */
+  countsAsOrder: boolean;
+  /** The parts charged here. Empty when the whole transaction is. */
+  labels: string[];
+}
+
+/** What a transaction charges to each budget. A group with a budget takes it
+ *  whole; otherwise each category share goes to its own budget, so no rupee is
+ *  charged twice. `shares` must add up to the transaction's counted amount.
+ *  mtwallet-backend carries the same rule in src/services/budgetMath.ts. */
+export function chargesFor(
+  txn: {
+    group_id?: string | null;
+    shares: { category_id: string | null; amount: number; labels?: string[] }[];
+  },
+  index: BudgetIndex,
+): BudgetCharge[] {
+  const paise = (n: number) => Math.round(n * 100);
+  if (txn.group_id) {
+    const viaGroup = index.byGroup.get(txn.group_id);
+    if (viaGroup) {
+      const total = txn.shares.reduce((sum, s) => sum + paise(s.amount), 0);
+      return [{ budgetId: viaGroup, amount: total / 100, countsAsOrder: true, labels: [] }];
+    }
+  }
+  const byBudget = new Map<string | null, { paise: number; labels: string[] }>();
+  for (const s of txn.shares) {
+    const id = (s.category_id ? index.byCategory.get(s.category_id) : undefined) ?? index.remainderId ?? null;
+    const charge = byBudget.get(id) ?? { paise: 0, labels: [] };
+    charge.paise += paise(s.amount);
+    charge.labels.push(...(s.labels ?? []));
+    byBudget.set(id, charge);
+  }
+  let largest: string | null | undefined;
+  let largestPaise = -1;
+  for (const [id, charge] of byBudget) {
+    if (charge.paise > largestPaise) {
+      largest = id;
+      largestPaise = charge.paise;
+    }
+  }
+  const whole = byBudget.size === 1;
+  return [...byBudget].map(([budgetId, charge]) => ({
+    budgetId,
+    amount: charge.paise / 100,
+    countsAsOrder: budgetId === largest,
+    labels: whole ? [] : charge.labels,
+  }));
+}
+
 /** Sum counted spend per budget id. Callers pass transactions that have ALREADY
  *  passed classifyTransaction, with `amount` net of refunds. */
 export function spendByBudget(

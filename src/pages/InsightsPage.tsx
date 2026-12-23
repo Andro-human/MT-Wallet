@@ -18,9 +18,12 @@ import { useCashbackTotal } from '@/hooks/useCashbackTotal';
 import {
   netAmount as computeNetAmount,
   creditNet,
+  expenseShares,
   filterOutDuplicates,
   netOfCashback,
+  spentByCategory,
 } from '@/lib/transactionMath';
+import { keysSplitSince } from '@/lib/reviewStaleness';
 import { formatINR, formatINRCompact } from '@/lib/formatCurrency';
 import { LONG_TAIL_COLOR, FOLD_STACK, FOLD_LABEL, assignColors } from '@/lib/categoryColors';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -136,7 +139,7 @@ export default function InsightsPage() {
     isLoading: cashbackLoading,
   } = useCashbackTotal(dateRange.startDate, dateRange.endDate);
 
-  const { refundTotals, refundAllocations, duplicateExcludeIds, isReady: contextReady } = useFinanceContext();
+  const { refundTotals, refundAllocations, duplicateExcludeIds, partsByTxn, isReady: contextReady } = useFinanceContext();
   const [expandedAlloc, setExpandedAlloc] = useState<string | null>(null);
   const TOP_TXNS_PAGE = 8;
   const [txnLimit, setTxnLimit] = useState(TOP_TXNS_PAGE);
@@ -146,6 +149,13 @@ export default function InsightsPage() {
     (t: { id: string; amount: number | string; is_expense?: boolean | null; is_income?: boolean | null; category_id?: string | null }) =>
       computeNetAmount(t as any, refundTotals),
     [refundTotals],
+  );
+
+  // Every category figure on this page goes through here, so a split
+  // transaction lands in each of its categories and never in category_id.
+  const sharesOf = useCallback(
+    (t: Parameters<typeof expenseShares>[0]) => expenseShares(t, refundTotals, partsByTxn),
+    [refundTotals, partsByTxn],
   );
 
   const transactions = useMemo(() => {
@@ -168,16 +178,15 @@ export default function InsightsPage() {
       if (!t.is_expense) continue;
       const value = computeNetAmount(t as any, refundTotals);
       if (value <= 0) continue;
-      const key = t.group_id ? `group_${t.group_id}` : `cat_${t.category_id || 'uncategorized'}`;
-      acc[key] = (acc[key] || 0) + value;
+      if (t.group_id) acc[`group_${t.group_id}`] = (acc[`group_${t.group_id}`] || 0) + value;
       // categories tab counts a grouped txn under its category too
-      if (t.group_id) {
-        const ck = `cat_${t.category_id || 'uncategorized'}`;
-        acc[ck] = (acc[ck] || 0) + value;
+      for (const share of sharesOf(t)) {
+        const ck = `cat_${share.categoryId}`;
+        acc[ck] = (acc[ck] || 0) + share.amount;
       }
     }
     return acc;
-  }, [prevTransactions, duplicateExcludeIds, refundTotals]);
+  }, [prevTransactions, duplicateExcludeIds, refundTotals, sharesOf]);
 
   // Muted on purpose: a delta is information, not a verdict (DESIGN.md).
   const deltaFor = useCallback(
@@ -206,7 +215,7 @@ export default function InsightsPage() {
     const ids = new Set<string>();
     transactions
       .filter(t => t.is_expense && !t.group_id)
-      .forEach(t => ids.add(t.category_id || 'uncategorized'));
+      .forEach(t => sharesOf(t).forEach(share => ids.add(share.categoryId)));
     return Array.from(ids).map(id => {
       const c = categories.find(x => x.id === id);
       return {
@@ -216,7 +225,7 @@ export default function InsightsPage() {
         icon: c?.icon || '📦',
       };
     });
-  }, [transactions, categories]);
+  }, [transactions, categories, sharesOf]);
 
   // Unified allocation: each group is one slice; categories cover only UNGROUPED
   // transactions. Groups + ungrouped categories = 100% of spend, no double counting.
@@ -254,8 +263,9 @@ export default function InsightsPage() {
     transactions
       .filter(t => t.is_expense && !t.group_id)
       .forEach(t => {
-        const catId = t.category_id || 'uncategorized';
-        catSums[catId] = (catSums[catId] || 0) + netAmount(t);
+        for (const share of sharesOf(t)) {
+          catSums[share.categoryId] = (catSums[share.categoryId] || 0) + share.amount;
+        }
       });
     for (const [catId, amount] of Object.entries(catSums)) {
       const category = categories.find(c => c.id === catId);
@@ -273,7 +283,7 @@ export default function InsightsPage() {
     const sorted = items.sort((a, b) => b.amount - a.amount);
     const colors = assignColors(sorted.map(i => i.linkId));
     return sorted.map(item => ({ ...item, color: colors.get(item.linkId)! }));
-  }, [transactions, groups, categories, netAmount]);
+  }, [transactions, groups, categories, netAmount, sharesOf]);
 
   // A stacked bar stops being readable past ~10 segments, so the trend keeps the
   // biggest segments across the whole range and folds the rest into one series.
@@ -322,9 +332,13 @@ export default function InsightsPage() {
         months[key].expense += netAmount(t);
 
         if (chartMode === 'combined') {
-          const segKey = t.group_id ? `group_${t.group_id}` : `cat_${t.category_id || 'uncategorized'}`;
-          const bucket = keptSegKeys.has(segKey) ? segKey : 'seg_other';
-          months[key][bucket] = (months[key][bucket] || 0) + netAmount(t);
+          const segments = t.group_id
+            ? [{ segKey: `group_${t.group_id}`, amount: netAmount(t) }]
+            : sharesOf(t).map(share => ({ segKey: `cat_${share.categoryId}`, amount: share.amount }));
+          for (const { segKey, amount } of segments) {
+            const bucket = keptSegKeys.has(segKey) ? segKey : 'seg_other';
+            months[key][bucket] = (months[key][bucket] || 0) + amount;
+          }
         }
       }
       if (t.is_income) {
@@ -340,19 +354,13 @@ export default function InsightsPage() {
     }
 
     return Object.values(months);
-  }, [transactions, dateRange, chartMode, activeGroups, activeCategories, keptSegKeys, netAmount, refundAllocations, cashbackMonths]);
+  }, [transactions, dateRange, chartMode, activeGroups, activeCategories, keptSegKeys, netAmount, sharesOf, refundAllocations, cashbackMonths]);
 
 
   // Pure category breakdown — ALL expense (grouped included). Drilling into a slice
   // here shows every transaction in that category, so the numbers match.
   const categoriesBreakdown = useMemo(() => {
-    const sums: Record<string, number> = {};
-    transactions
-      .filter(t => t.is_expense)
-      .forEach(t => {
-        const catId = t.category_id || 'uncategorized';
-        sums[catId] = (sums[catId] || 0) + netAmount(t);
-      });
+    const sums = spentByCategory(transactions, refundTotals, duplicateExcludeIds, partsByTxn);
     const sorted = Object.entries(sums)
       .map(([catId, amount]) => {
         const c = categories.find(x => x.id === catId);
@@ -369,7 +377,7 @@ export default function InsightsPage() {
       .sort((a, b) => b.amount - a.amount);
     const colors = assignColors(sorted.map(i => i.linkId));
     return sorted.map(item => ({ ...item, color: colors.get(item.linkId)! }));
-  }, [transactions, categories, netAmount]);
+  }, [transactions, categories, refundTotals, duplicateExcludeIds, partsByTxn]);
 
   // Pure group breakdown.
   const groupsBreakdown = useMemo(() => {
@@ -522,11 +530,22 @@ export default function InsightsPage() {
   const { data: reviewSummary } = useMonthlySummary(selectedReviewMonth);
   const breakdownByKey = useMemo(() => {
     const m = new Map<string, { one_liner: string | null; groups: { label: string; amount: number; count: number }[] }>();
-    for (const b of reviewSummary?.category_breakdowns ?? []) {
+    const stored = reviewSummary?.category_breakdowns ?? [];
+    const stale = keysSplitSince(
+      transactions.filter(
+        (t) => t.is_expense && format(new Date(t.transacted_at), 'yyyy-MM') === selectedReviewMonth,
+      ),
+      partsByTxn,
+      reviewSummary?.generated_at,
+      stored,
+      (categoryId) => categories.find((c) => c.id === categoryId)?.slug,
+    );
+    for (const b of stored) {
+      if (stale.has(b.category)) continue;
       if (b.reconciled && b.groups.length > 0) m.set(b.category, { one_liner: b.one_liner, groups: b.groups });
     }
     return m;
-  }, [reviewSummary]);
+  }, [reviewSummary, transactions, partsByTxn, categories, selectedReviewMonth]);
 
   const monthLabelOf = (key: string | null) => (key ? format(new Date(`${key}-01`), "MMM ''yy") : '');
 
@@ -558,21 +577,26 @@ export default function InsightsPage() {
         .filter(
           (t) =>
             t.is_expense &&
-            (!monthKey || format(new Date(t.transacted_at), 'yyyy-MM') === monthKey) &&
-            (item.type === 'group'
-              ? t.group_id === item.linkId
-              : (allocTab !== 'combined' || !t.group_id) &&
-                (t.category_id || 'uncategorized') === item.linkId),
+            (!monthKey || format(new Date(t.transacted_at), 'yyyy-MM') === monthKey),
         )
-        .map((t) => ({
-          id: t.id,
-          label: t.notes?.trim() || t.merchant || 'Unknown',
-          date: format(new Date(t.transacted_at), 'MMM d'),
-          amount: netAmount(t),
-        }))
+        .flatMap((t) => {
+          const whole = t.notes?.trim() || t.merchant || 'Unknown';
+          const date = format(new Date(t.transacted_at), 'MMM d');
+          if (item.type === 'group') {
+            return t.group_id === item.linkId ? [{ id: t.id, label: whole, date, amount: netAmount(t) }] : [];
+          }
+          if (allocTab === 'combined' && t.group_id) return [];
+          const shares = sharesOf(t);
+          const share = shares.find((s) => s.categoryId === item.linkId);
+          if (!share) return [];
+          // A split transaction is listed by the parts that fall here, since
+          // its note names every part.
+          const label = shares.length > 1 ? share.labels.join(' + ') || whole : whole;
+          return [{ id: t.id, label, date, amount: share.amount }];
+        })
         .filter((t) => t.amount > 0)
         .sort((a, b) => b.amount - a.amount),
-    [transactions, allocTab, netAmount],
+    [transactions, allocTab, netAmount, sharesOf],
   );
 
   // What to show when a tile is expanded. Single-month range: that month's AI
