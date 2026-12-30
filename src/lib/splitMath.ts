@@ -52,13 +52,33 @@ export interface Splittable {
 
 export const UNCATEGORIZED = 'uncategorized';
 
-const toPaise = (n: number | string) => Math.round(Number(n) * 100);
+export const toPaise = (n: number | string) => Math.round(Number(n) * 100);
 
 /** The parts that divide this transaction, in order, or null when it is not
  *  split. Parts on a credit are ignored. */
 export function activeParts<P extends SplitPart>(txn: Splittable, parts: P[] | undefined): P[] | null {
   if (!parts || parts.length < 2 || txn.direction === 'credit') return null;
   return [...parts].sort((a, b) => a.position - b.position);
+}
+
+/** `totalPaise` divided in proportion to `weights`, in whole paise that add up
+ *  to it exactly. Paise left over go to the largest remainders, the earliest
+ *  first on a tie. The weights must add up to more than zero. */
+export function apportion(totalPaise: number, weights: number[]): number[] {
+  // BigInt: paise times paise passes 2^53 from about ₹9 lakh.
+  const total = BigInt(weights.reduce((s, w) => s + w, 0));
+  const paise = weights.map((w) => Number((BigInt(totalPaise) * BigInt(w)) / total));
+  const remainder = weights.map((w) => (BigInt(totalPaise) * BigInt(w)) % total);
+  let left = totalPaise - paise.reduce((s, p) => s + p, 0);
+  const byRemainder = weights
+    .map((_, i) => i)
+    .sort((a, b) => (remainder[a] === remainder[b] ? a - b : remainder[a] > remainder[b] ? -1 : 1));
+  for (const i of byRemainder) {
+    if (left <= 0) break;
+    paise[i] += 1;
+    left -= 1;
+  }
+  return paise;
 }
 
 /** `net` divided among the transaction's categories. The amounts add up to
@@ -73,19 +93,7 @@ export function categoryShares(txn: Splittable, net: number, parts: SplitPart[] 
   const netPaise = toPaise(net);
   if (totalWeight <= 0 || netPaise <= 0 || weights.some((w) => w < 0)) return whole;
 
-  // BigInt: paise times paise passes 2^53 from about ₹9 lakh.
-  const total = BigInt(totalWeight);
-  const paise = weights.map((w) => Number((BigInt(netPaise) * BigInt(w)) / total));
-  const remainder = weights.map((w) => (BigInt(netPaise) * BigInt(w)) % total);
-  let left = netPaise - paise.reduce((s, p) => s + p, 0);
-  const byRemainder = ordered
-    .map((_, i) => i)
-    .sort((a, b) => (remainder[a] === remainder[b] ? a - b : remainder[a] > remainder[b] ? -1 : 1));
-  for (const i of byRemainder) {
-    if (left <= 0) break;
-    paise[i] += 1;
-    left -= 1;
-  }
+  const paise = apportion(netPaise, weights);
 
   // Divided per part first and merged second. Merging first can differ by a paisa.
   const scaled = netPaise !== totalWeight;

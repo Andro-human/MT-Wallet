@@ -10,6 +10,9 @@ import { cn } from '@/lib/utils';
 import { useToast } from '@/hooks/use-toast';
 import { useQueryClient } from '@tanstack/react-query';
 import { useMerchantMappings } from '@/hooks/useMerchantMappings';
+import { EMPTY_PARTS, useTransactionParts } from '@/hooks/useTransactionParts';
+import { useSplitFor } from '@/hooks/useSplitFor';
+import { activeParts } from '@/lib/splitMath';
 import {
   Dialog,
   DialogContent,
@@ -88,12 +91,18 @@ export function BulkEditSuggestion({
     search: merchantName,
   });
 
+  const { data: partsByTxn = EMPTY_PARTS } = useTransactionParts();
+  const splitFor = useSplitFor();
+
   const relatedTransactions = useMemo(() => {
     return allTransactions
       .filter(t => t.id !== currentTransactionId)
       .filter(t => {
         // Only show transactions where the field differs from the new value
-        if (field === 'category_id') return t.category_id !== newValue;
+        if (field === 'category_id') {
+          // A split transaction's categories live in its parts.
+          return t.category_id !== newValue && !activeParts(t, partsByTxn[t.id]);
+        }
         if (field === 'group_id') return (t as any).group_id !== newValue;
         if (field === 'merchant') return t.merchant !== newValue;
         if (field === 'is_expense') return t.is_expense !== newValue;
@@ -101,7 +110,7 @@ export function BulkEditSuggestion({
         return false;
       })
       .slice(0, 20);
-  }, [allTransactions, currentTransactionId, field, newValue]);
+  }, [allTransactions, currentTransactionId, field, newValue, partsByTxn]);
 
   const toggleTransaction = (id: string) => {
     setSelectedIds(prev => {
@@ -243,9 +252,11 @@ export function BulkEditSuggestion({
                       {format(new Date(txn.transacted_at), 'MMM d, yyyy')} · {txn.direction === 'credit' ? '+' : '−'}₹{formatINR(txn.amount).replace('₹', '')}
                     </p>
                   </div>
-                  {txn.categories && (
-                    <span className="text-sm flex-shrink-0">{txn.categories.icon}</span>
-                  )}
+                  {(() => {
+                    const split = splitFor(txn);
+                    const category = split ? split.category : txn.categories;
+                    return category ? <span className="text-sm flex-shrink-0">{category.icon}</span> : null;
+                  })()}
                 </button>
               );
             })}

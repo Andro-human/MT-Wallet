@@ -43,6 +43,28 @@ describe('CombinedTransactionCard', () => {
     expect(axis.querySelector('.line-through')).toBeNull();
   });
 
+  it('in a category view draws a split leg as its share of the whole, not as a refund', () => {
+    const debit = (id: string, amount: number) => ({ ...credit(id, id, amount), direction: 'debit' });
+    const shares: Record<string, { amount: number; of: number }> = { card: { amount: 200, of: 840 } };
+    render(
+      <MemoryRouter>
+        <CombinedTransactionCard
+          members={[debit('card', 840), debit('wallet', 60)] as TransactionWithCategory[]}
+          netAmountFor={(t) => shares[t.id]?.amount}
+          shareOfFor={(t) => shares[t.id]?.of}
+        />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole('button').textContent).toContain('260');
+
+    fireEvent.click(screen.getByRole('button'));
+    const [card, wallet] = screen.getAllByRole('link');
+    expect(card.textContent).toContain('200');
+    expect(card.textContent).toContain('of ₹840');
+    expect(card.querySelector('.line-through')).toBeNull();
+    expect(wallet.textContent).not.toContain('of ₹');
+  });
+
   it('tags the parent when every leg shares a group, and each leg when they differ', () => {
     const groups: Record<string, { id: string; name: string }> = {
       g1: { id: 'g1', name: 'Goa trip' },

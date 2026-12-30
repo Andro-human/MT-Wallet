@@ -7,6 +7,7 @@ import { formatINR } from '@/lib/formatCurrency';
 import { TransactionWithCategory } from '@/types/database';
 import { entityColor } from '@/lib/categoryColors';
 import { GroupTag, type RowGroup } from './GroupTag';
+import type { RowSplit } from '@/lib/splitDisplay';
 
 interface TransactionCardProps {
   transaction: TransactionWithCategory;
@@ -25,12 +26,16 @@ interface TransactionCardProps {
   isSelected?: boolean;
   /** The group this transaction belongs to, shown as a tag on the metadata line. */
   group?: RowGroup | null;
+  /** Set for a split transaction: its icon comes from here, never from its own category. */
+  split?: RowSplit | null;
+  /** In a category view `netAmount` is this transaction's share there, and this is the whole it is part of. */
+  shareOf?: number;
 }
 
-export function TransactionCard({ transaction, onClick, index = 0, netAmount, onSwipeApprove, bankDisplay, onIconSelect, isSelected, group }: TransactionCardProps) {
+export function TransactionCard({ transaction, onClick, index = 0, netAmount, onSwipeApprove, bankDisplay, onIconSelect, isSelected, group, split, shareOf }: TransactionCardProps) {
   const isCredit = transaction.direction === 'credit';
   const note = transaction.notes?.trim() || '';
-  const category = transaction.categories;
+  const category = split ? split.category : transaction.categories;
   const needsReview = (transaction as any).needs_review;
   const swipeEnabled = !!onSwipeApprove && needsReview;
 
@@ -40,7 +45,8 @@ export function TransactionCard({ transaction, onClick, index = 0, netAmount, on
     : transaction.is_expense === false;
 
   const displayAmount = netAmount !== undefined ? netAmount : Number(transaction.amount);
-  const hasRefund = netAmount !== undefined && netAmount !== Number(transaction.amount);
+  const isShare = shareOf !== undefined;
+  const hasRefund = !isShare && netAmount !== undefined && netAmount !== Number(transaction.amount);
 
   const x = useMotionValue(0);
   const bgOpacity = useTransform(x, [-120, -60, 0, 60, 120], [1, 0.6, 0, 0.6, 1]);
@@ -64,7 +70,7 @@ export function TransactionCard({ transaction, onClick, index = 0, netAmount, on
         role={onIconSelect ? 'button' : undefined}
         aria-pressed={onIconSelect ? !!isSelected : undefined}
         className={cn(
-          "w-10 h-10 flex items-center justify-center rounded-none border text-lg flex-shrink-0 transition-all",
+          "relative w-10 h-10 flex items-center justify-center rounded-none border text-lg flex-shrink-0 transition-all",
           !isSelected && "bg-background",
           isNotCounted && "grayscale",
           onIconSelect && "cursor-pointer hover:ring-2 hover:ring-primary/40 active:scale-90",
@@ -78,6 +84,14 @@ export function TransactionCard({ transaction, onClick, index = 0, netAmount, on
         }}
       >
         {isSelected ? <Check className="w-5 h-5" /> : (category?.icon || '📦')}
+        {!isSelected && split && split.more > 0 && (
+          <span
+            aria-label={`and ${split.more} more ${split.more === 1 ? 'category' : 'categories'}`}
+            className="absolute -bottom-1.5 -right-1.5 px-1 border border-border bg-background font-mono text-[10px] leading-4 text-muted-foreground"
+          >
+            +{split.more}
+          </span>
+        )}
       </div>
 
       {needsReview && (
@@ -132,6 +146,9 @@ export function TransactionCard({ transaction, onClick, index = 0, netAmount, on
             <p className="text-[10px] text-muted-foreground line-through font-mono">
               ₹{formatINR(transaction.amount).replace('₹', '')}
             </p>
+          )}
+          {isShare && (
+            <p className="text-[10px] text-muted-foreground font-mono">of {formatINR(shareOf)}</p>
           )}
         </div>
         <ChevronRight className="w-4 h-4 text-muted-foreground/30 group-hover:text-primary transition-colors duration-200" />

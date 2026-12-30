@@ -21,6 +21,15 @@ export function isEmptyEdit(edit: BulkEdit): boolean {
   return Object.values(edit).every((v) => v === undefined);
 }
 
+/** The edit as it applies to one transaction. A split transaction keeps its
+ *  categories, which live in its parts, and takes every other field. */
+export function editFor(edit: BulkEdit, isSplit: boolean): BulkEdit {
+  if (!isSplit || edit.categoryId === undefined) return edit;
+  const rest = { ...edit };
+  delete rest.categoryId;
+  return rest;
+}
+
 export function patchFor(txn: BulkEditTxn, edit: BulkEdit): TxnPatch {
   const patch: TxnPatch = {};
   if (edit.categoryId !== undefined) patch.category_id = edit.categoryId;

@@ -24,6 +24,7 @@ import { SuggestionsLine } from '@/components/dashboard/SuggestionsLine';
 import { useDaySummaries } from '@/hooks/useDaySummaries';
 import { useTransactionGroups } from '@/hooks/useTransactionGroups';
 import { makeGroupFor } from '@/lib/groupLookup';
+import { useSplitFor } from '@/hooks/useSplitFor';
 import { cn } from '@/lib/utils';
 
 // Wide figures sitting side by side need a rule between them, not just a gap:
@@ -58,6 +59,7 @@ export default function HomePage() {
   const { data: daySummaries } = useDaySummaries(startOfMonth(viewingMonth), endOfMonth(viewingMonth));
   const { data: groups = [] } = useTransactionGroups();
   const groupFor = useMemo(() => makeGroupFor(groups), [groups]);
+  const splitFor = useSplitFor();
 
 
   const { refundTotals, refundAllocations, isReady: contextReady } = useFinanceContext();
@@ -307,6 +309,7 @@ export default function HomePage() {
               bankDisplayMap={bankDisplayMap}
               netAmountFor={makeNetAmountFor(contextReady, refundTotals, refundAllocations)}
               groupFor={groupFor}
+              splitFor={splitFor}
             />
           ) : (
             <div className="text-center py-12 text-muted-foreground font-mono text-xs">

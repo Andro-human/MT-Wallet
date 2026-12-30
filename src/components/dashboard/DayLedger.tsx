@@ -7,6 +7,7 @@ import { cn } from '@/lib/utils';
 import { TransactionCard } from '@/components/transactions/TransactionCard';
 import type { DayLedgerRow } from '@/hooks/useDashboardStats';
 import type { RowGroup } from '@/components/transactions/GroupTag';
+import type { RowSplit } from '@/lib/splitDisplay';
 import { lookupBankDisplay } from '@/hooks/useBankDisplayMap';
 
 interface DayLedgerProps {
@@ -15,6 +16,7 @@ interface DayLedgerProps {
   netAmountFor: (txn: { id: string; direction?: string | null; amount: number | string; is_income?: boolean | null }) => number | undefined;
   summaries?: Record<string, string>;
   groupFor?: (txn: { group_id?: string | null }) => RowGroup | null | undefined;
+  splitFor?: (txn: { id: string; category_id?: string | null; direction?: string | null }) => RowSplit | null;
 }
 
 interface SegTip {
@@ -24,7 +26,7 @@ interface SegTip {
   y: number;
 }
 
-export function DayLedger({ days, bankDisplayMap, netAmountFor, summaries = {}, groupFor }: DayLedgerProps) {
+export function DayLedger({ days, bankDisplayMap, netAmountFor, summaries = {}, groupFor, splitFor }: DayLedgerProps) {
   const [open, setOpen] = useState<string | null>(null);
   // One shared tip in fixed position rather than a node per segment: the list
   // scrolls inside its own box, and an absolutely positioned tip would be
@@ -135,6 +137,7 @@ export function DayLedger({ days, bankDisplayMap, netAmountFor, summaries = {}, 
                       netAmount={netAmountFor(txn)}
                       bankDisplay={lookupBankDisplay(bankDisplayMap, txn.bank_name, txn.account_last4)}
                       group={groupFor?.(txn)}
+                      split={splitFor?.(txn)}
                     />
                   </Link>
                 ))}
