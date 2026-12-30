@@ -29,7 +29,7 @@ export function useMonthDayLedger(month: string | null): MonthDayLedger {
     start && end ? { startDate: start, endDate: end } : {},
   );
   const { data: categories = [] } = useCategories();
-  const { duplicateExcludeIds, refundTotals, refundAllocations } = useFinanceContext();
+  const { duplicateExcludeIds, refundTotals, refundAllocations, partsByTxn } = useFinanceContext();
   // Already keyed by 'yyyy-MM-dd', which is how the ledger groups its rows.
   const { data: summaries = {} } = useDaySummaries(start ?? new Date(), end ?? new Date());
 
@@ -47,7 +47,7 @@ export function useMonthDayLedger(month: string | null): MonthDayLedger {
         }) === 'real',
     ) as TransactionWithCategory[];
 
-    const spending = spentByCategory(counted as any, refundTotals, duplicateExcludeIds);
+    const spending = spentByCategory(counted as any, refundTotals, duplicateExcludeIds, partsByTxn);
     const colors = assignColors(
       Object.entries(spending)
         .sort((a, b) => b[1] - a[1])
@@ -59,8 +59,9 @@ export function useMonthDayLedger(month: string | null): MonthDayLedger {
       categoryColor: (id) => colors.get(id),
       refundTotals,
       refundAllocations,
+      partsByTxn,
     });
-  }, [month, txns, categories, duplicateExcludeIds, refundTotals, refundAllocations]);
+  }, [month, txns, categories, duplicateExcludeIds, refundTotals, refundAllocations, partsByTxn]);
 
   return { days, summaries, isLoading: !!month && isLoading };
 }

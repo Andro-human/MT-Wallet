@@ -6,6 +6,7 @@ const opts = (over?: Partial<Parameters<typeof buildDayLedger>[1]>) => ({
   categoryColor: (id: string) => (id === 'c1' ? '#aaa' : undefined),
   refundTotals: {},
   refundAllocations: {},
+  partsByTxn: {},
   ...over,
 });
 

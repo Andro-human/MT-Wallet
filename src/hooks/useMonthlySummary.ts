@@ -8,6 +8,8 @@ export interface CategoryGroup {
   label: string;
   amount: number;
   count: number;
+  /** The transactions behind the line. Absent on rows stored before ids were kept. */
+  txn_ids?: string[];
 }
 export interface CategoryBreakdown {
   category: string;

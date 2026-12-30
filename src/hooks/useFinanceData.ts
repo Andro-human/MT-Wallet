@@ -2,6 +2,8 @@ import { useMemo } from 'react';
 import { useTransactions } from './useTransactions';
 import { useRefundTotals, useRefundAllocations } from './useRefundLinks';
 import { useDuplicateExcludeIds } from './useDuplicateLinks';
+import { EMPTY_PARTS, useTransactionParts } from './useTransactionParts';
+import type { PartsByTxn } from '@/lib/splitMath';
 import type { TransactionWithCategory } from '@/types/database';
 import type {
   DuplicateExcludeSet,
@@ -26,6 +28,7 @@ export interface FinanceData {
   refundTotals: RefundTotalsMap;
   refundAllocations: RefundAllocationsMap;
   duplicateExcludeIds: DuplicateExcludeSet;
+  partsByTxn: PartsByTxn;
   isReady: boolean;
   isLoading: boolean;
 }
@@ -39,6 +42,7 @@ export function useFinanceData(filters?: FinanceDataFilters): FinanceData {
   const refundTotalsQuery = useRefundTotals();
   const refundAllocationsQuery = useRefundAllocations();
   const duplicateExcludeIdsQuery = useDuplicateExcludeIds();
+  const partsQuery = useTransactionParts();
 
   // Gate on isLoading not isFetching so background refetches don't drop
   // pages back into a skeleton state.
@@ -46,7 +50,8 @@ export function useFinanceData(filters?: FinanceDataFilters): FinanceData {
     !txnsQuery.isLoading &&
     !refundTotalsQuery.isLoading &&
     !refundAllocationsQuery.isLoading &&
-    !duplicateExcludeIdsQuery.isLoading;
+    !duplicateExcludeIdsQuery.isLoading &&
+    !partsQuery.isLoading;
 
   return useMemo<FinanceData>(
     () => ({
@@ -54,6 +59,7 @@ export function useFinanceData(filters?: FinanceDataFilters): FinanceData {
       refundTotals: refundTotalsQuery.data ?? EMPTY_REFUND_TOTALS,
       refundAllocations: refundAllocationsQuery.data ?? EMPTY_ALLOCATIONS,
       duplicateExcludeIds: duplicateExcludeIdsQuery.data ?? EMPTY_EXCLUDE_SET,
+      partsByTxn: partsQuery.data ?? EMPTY_PARTS,
       isReady,
       isLoading: !isReady,
     }),
@@ -62,6 +68,7 @@ export function useFinanceData(filters?: FinanceDataFilters): FinanceData {
       refundTotalsQuery.data,
       refundAllocationsQuery.data,
       duplicateExcludeIdsQuery.data,
+      partsQuery.data,
       isReady,
     ],
   );
@@ -71,6 +78,9 @@ export interface FinanceContext {
   refundTotals: RefundTotalsMap;
   refundAllocations: RefundAllocationsMap;
   duplicateExcludeIds: DuplicateExcludeSet;
+  /** A split transaction's parts. Anything that attributes money to a category
+   *  reads its shares from here, never the transaction's own category_id. */
+  partsByTxn: PartsByTxn;
   isReady: boolean;
 }
 
@@ -78,23 +88,27 @@ export function useFinanceContext(): FinanceContext {
   const refundTotalsQuery = useRefundTotals();
   const refundAllocationsQuery = useRefundAllocations();
   const duplicateExcludeIdsQuery = useDuplicateExcludeIds();
+  const partsQuery = useTransactionParts();
 
   const isReady =
     !refundTotalsQuery.isLoading &&
     !refundAllocationsQuery.isLoading &&
-    !duplicateExcludeIdsQuery.isLoading;
+    !duplicateExcludeIdsQuery.isLoading &&
+    !partsQuery.isLoading;
 
   return useMemo<FinanceContext>(
     () => ({
       refundTotals: refundTotalsQuery.data ?? EMPTY_REFUND_TOTALS,
       refundAllocations: refundAllocationsQuery.data ?? EMPTY_ALLOCATIONS,
       duplicateExcludeIds: duplicateExcludeIdsQuery.data ?? EMPTY_EXCLUDE_SET,
+      partsByTxn: partsQuery.data ?? EMPTY_PARTS,
       isReady,
     }),
     [
       refundTotalsQuery.data,
       refundAllocationsQuery.data,
       duplicateExcludeIdsQuery.data,
+      partsQuery.data,
       isReady,
     ],
   );

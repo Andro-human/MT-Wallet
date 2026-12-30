@@ -6,6 +6,7 @@ import { useAuth } from './useAuth';
 import { useTransactions } from './useTransactions';
 import { useCategories } from './useCategories';
 import { useFinanceContext } from './useFinanceData';
+import { activeParts } from '@/lib/splitMath';
 import { useEnrichmentMap, type TxnEnrichment } from './useTxnEnrichment';
 import {
   groupByMove,
@@ -53,7 +54,7 @@ export function useCategorySuggestions() {
   const { data: allTxns = [], isLoading: txnsLoading } = useTransactions({});
   const { data: categories = [], isLoading: catsLoading } = useCategories();
   const { data: enrichmentMap, isLoading: enrichLoading } = useEnrichmentMap();
-  const { duplicateExcludeIds } = useFinanceContext();
+  const { duplicateExcludeIds, partsByTxn } = useFinanceContext();
 
   const suggestions = useMemo<CategorySuggestion[]>(() => {
     if (!enrichmentMap || categories.length === 0) return [];
@@ -62,6 +63,8 @@ export function useCategorySuggestions() {
     const out: CategorySuggestion[] = [];
     for (const t of allTxns) {
       if (duplicateExcludeIds.has(t.id)) continue;
+      // Its category comes from its parts, so there is no single one to move.
+      if (activeParts(t, partsByTxn[t.id])) continue;
       const existing = enrichmentMap.get(t.id) ?? null;
       const move = resolveMove(t.category_id, existing?.category_suggestion, index);
       if (!move) continue;
@@ -77,7 +80,7 @@ export function useCategorySuggestions() {
       });
     }
     return out;
-  }, [allTxns, categories, enrichmentMap, duplicateExcludeIds]);
+  }, [allTxns, categories, enrichmentMap, duplicateExcludeIds, partsByTxn]);
 
   const moves = useMemo(() => groupByMove(suggestions), [suggestions]);
 

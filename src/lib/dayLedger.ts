@@ -1,7 +1,8 @@
 import { format, isWeekend } from 'date-fns';
 import { LONG_TAIL_COLOR } from './categoryColors';
-import { netAmount as computeNetAmount, creditNet } from './transactionMath';
+import { netAmount as computeNetAmount, creditNet, expenseShares } from './transactionMath';
 import type { RefundAllocationsMap, RefundTotalsMap } from './transactionMath';
+import type { PartsByTxn } from './splitMath';
 
 export interface DaySegment {
   categoryId: string;
@@ -44,6 +45,7 @@ export function buildDayLedger<T extends LedgerTxn>(
     categoryColor: (categoryId: string) => string | undefined;
     refundTotals: RefundTotalsMap;
     refundAllocations: RefundAllocationsMap;
+    partsByTxn: PartsByTxn;
   },
 ): DayLedgerRow<T>[] {
   const byDay = new Map<string, T[]>();
@@ -68,8 +70,9 @@ export function buildDayLedger<T extends LedgerTxn>(
           const value = computeNetAmount(t as any, opts.refundTotals);
           if (value <= 0) continue;
           spent += value;
-          const catId = t.category_id || 'uncategorized';
-          perCat.set(catId, (perCat.get(catId) || 0) + value);
+          for (const share of expenseShares(t as never, opts.refundTotals, opts.partsByTxn)) {
+            perCat.set(share.categoryId, (perCat.get(share.categoryId) || 0) + share.amount);
+          }
         } else if (t.is_income) {
           income += creditNet(t as any, opts.refundAllocations);
         }

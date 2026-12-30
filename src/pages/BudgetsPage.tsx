@@ -30,7 +30,16 @@ import {
  *  instead of contradicting it. */
 function foldPurchases(txns: WeekTxn[]) {
   const seen = new Set<string>();
-  const out: { key: string; id: string; label: string; amount: number; day: string; parts: number }[] = [];
+  const out: {
+    key: string;
+    id: string;
+    label: string;
+    amount: number;
+    day: string;
+    parts: number;
+    /** Set when this budget is charged only part of the transaction. */
+    whole?: number;
+  }[] = [];
   for (const tx of txns) {
     if (tx.combineId) {
       if (seen.has(tx.combineId)) continue;
@@ -54,10 +63,11 @@ function foldPurchases(txns: WeekTxn[]) {
       out.push({
         key: tx.id,
         id: tx.id,
-        label: tx.note || tx.merchant || 'Unknown',
+        label: tx.partOf?.labels.join(' + ') || tx.note || tx.merchant || 'Unknown',
         amount: tx.amount,
         day: tx.day,
         parts: 1,
+        ...(tx.partOf ? { whole: tx.partOf.whole } : {}),
       });
     }
   }
@@ -354,6 +364,7 @@ export default function BudgetsPage() {
                                         <span className="truncate flex-1">
                                           {l.label}
                                           {l.parts > 1 ? ` (${l.parts} charges)` : ''}
+                                          {l.whole !== undefined ? ` · of ${formatINR(l.whole)}` : ''}
                                         </span>
                                         <span className="amount shrink-0">{formatINR(l.amount)}</span>
                                       </Link>

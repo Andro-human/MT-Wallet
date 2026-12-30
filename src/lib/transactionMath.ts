@@ -1,11 +1,12 @@
 import { format, startOfMonth, subMonths } from 'date-fns';
 import type { Transaction, TransactionWithCategory } from '@/types/database';
 import { FOLD_DONUT, foldTail, assignColors } from './categoryColors';
+import { categoryShares, UNCATEGORIZED, type PartsByTxn } from './splitMath';
 
 type AnyTxn = Pick<
   Transaction,
   'id' | 'amount' | 'is_expense' | 'is_income' | 'category_id' | 'cashback_month'
->;
+> & { direction?: string | null };
 
 export type RefundTotalsMap = Record<string, number>;
 export type RefundAllocationsMap = Record<string, number>;
@@ -101,17 +102,34 @@ export function sumIncome(
   return total;
 }
 
+/** A counted expense's net, divided among its categories. One entry unless the
+ *  transaction is split. Keyed 'uncategorized' where a share has no category. */
+export function expenseShares(
+  txn: AnyTxn,
+  refundTotals: RefundTotalsMap,
+  partsByTxn: PartsByTxn,
+): { categoryId: string; amount: number; labels: string[]; estimated: boolean }[] {
+  return categoryShares(txn, netAmount(txn, refundTotals), partsByTxn[txn.id]).map((s) => ({
+    categoryId: s.category_id || UNCATEGORIZED,
+    amount: s.amount,
+    labels: s.labels,
+    estimated: s.estimated,
+  }));
+}
+
 export function spentByCategory(
   txns: AnyTxn[],
   refundTotals: RefundTotalsMap,
   duplicateExcludeIds: DuplicateExcludeSet,
+  partsByTxn: PartsByTxn,
 ): Record<string, number> {
   const acc: Record<string, number> = {};
   for (const t of txns) {
     if (!t.is_expense) continue;
     if (!isCountable(t, duplicateExcludeIds)) continue;
-    const key = t.category_id || 'uncategorized';
-    acc[key] = (acc[key] || 0) + netAmount(t, refundTotals);
+    for (const share of expenseShares(t, refundTotals, partsByTxn)) {
+      acc[share.categoryId] = (acc[share.categoryId] || 0) + share.amount;
+    }
   }
   return acc;
 }
@@ -130,9 +148,10 @@ export function categoryChartData(
   refundTotals: RefundTotalsMap,
   duplicateExcludeIds: DuplicateExcludeSet,
   categories: Array<{ id: string; name: string; color: string; icon: string }>,
+  partsByTxn: PartsByTxn,
   topN: number = FOLD_DONUT,
 ): CategoryChartSlice[] {
-  const byCat = spentByCategory(txns, refundTotals, duplicateExcludeIds);
+  const byCat = spentByCategory(txns, refundTotals, duplicateExcludeIds, partsByTxn);
   const catMap = new Map(categories.map((c) => [c.id, c]));
 
   const sorted = Object.entries(byCat)
